@@ -89,15 +89,25 @@ def public(api, row):
 def overview(api, status='', search='', offset=0):
     settings = control.read(api)
     with database(api) as db:
-        rows = db.execute('SELECT * FROM tickets WHERE bot=? ORDER BY created DESC', (scope(settings),)).fetchall()
-        counts = {key: sum(row['status'] == key for row in rows) for key in STATES}
-        items = [public(api, row) for row in rows if not status or row['status'] == status]
+        bot = scope(settings)
+        counts = dict.fromkeys(STATES, 0)
+        counts.update({row['status']: row['n'] for row in db.execute('SELECT status,COUNT(*) n FROM tickets WHERE bot=? GROUP BY status', (bot,))})
+        where, params = ('bot=? AND status=?', (bot, status)) if status else ('bot=?', (bot,))
         needle = search.casefold().strip()
+        items = []
         if needle:
-            items = [item for item in items if needle in ' '.join(str(item[key]) for key in ('id', 'actor', 'name', 'username', 'text')).casefold()]
+            total = 0
+            for row in db.execute('SELECT * FROM tickets WHERE ' + where + ' ORDER BY created DESC', params):
+                item = public(api, row)
+                if needle in ' '.join(str(item[key]) for key in ('id', 'actor', 'name', 'username', 'text')).casefold():
+                    if offset <= total < offset + 50: items.append(item)
+                    total += 1
+        else:
+            total = sum(counts.values()) if not status else counts[status]
+            items = [public(api, row) for row in db.execute('SELECT * FROM tickets WHERE ' + where + ' ORDER BY created DESC LIMIT 50 OFFSET ?', (*params, offset))]
         ready = bool(settings.get('modules', {}).get('nodera-bot') and control.runtime_ready('nodera-bot')
                      and control.version_at_least(control.runtime_directory('nodera-bot') / 'version', MIN_BOT_VERSION))
-        return {'items': items[offset:offset + 50], 'total': len(items), 'counts': counts, 'bot_ready': ready}
+        return {'items': items, 'total': total, 'counts': counts, 'bot_ready': ready}
 
 
 def update(api, identity, payload):

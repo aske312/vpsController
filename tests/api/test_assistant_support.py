@@ -83,6 +83,20 @@ class SupportTests(unittest.TestCase):
             support.update(self.env, ticket['id'], support.Update(status='resolved', revision=2))
         self.assertEqual(caught.exception.status_code, 404)
 
+    def test_inbox_paginates_and_searches_encrypted_history(self):
+        with support.database(self.env) as db:
+            for index in range(55):
+                identity = f'{index:032x}'
+                content = {'name': 'Мария', 'username': 'maria', 'text': 'Проблема ' + str(index)}
+                db.execute('INSERT INTO tickets VALUES(?,?,?,?,?,?,?,?)', (identity, support.scope(self.settings), '22', support.seal(self.env, identity, content), 'resolved', 1, index, index))
+        with patch.object(support, 'public', wraps=support.public) as decrypt:
+            page = support.overview(self.env, 'resolved', offset=50)
+            self.assertEqual(page['total'], 55)
+            self.assertEqual(len(page['items']), 5)
+            self.assertEqual(decrypt.call_count, 5)
+        self.assertEqual(support.overview(self.env, search='пРОБЛЕМА 54')['total'], 1)
+        self.assertEqual(support.overview(self.env, 'new')['total'], 0)
+
     def test_expiry_blocking_limit_and_conflicting_receipt(self):
         request = uuid.uuid4().hex
         self.dialog('/support new', request=request)
