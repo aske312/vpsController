@@ -51,7 +51,7 @@ class SupportTests(unittest.TestCase):
         ticket = inbox['items'][0]
         self.assertEqual(ticket['name'], 'Мария')
         self.assertEqual(ticket['status'], 'new')
-        self.assertFalse(support.active_draft(self.env, self.settings, '22'))
+        self.assertFalse(support.pending_dialog(self.env, self.settings, '22'))
         self.assertIn(ticket['id'][:8], self.dialog('/support')['text'])
         # A fresh connection reads the same ticket; private text is absent from the SQLite file.
         self.assertEqual(support.overview(self.env)['items'][0]['text'], ticket['text'])
@@ -112,8 +112,9 @@ class SupportTests(unittest.TestCase):
         self.dialog('/support new', request=request)
         with self.assertRaises(HTTPException): self.dialog('/support cancel', request=request)
         with patch.object(support.time, 'time', return_value=4000000000):
-            self.assertFalse(support.active_draft(self.env, self.settings, '22'))
+            self.assertTrue(support.pending_dialog(self.env, self.settings, '22'))
             self.assertIn('истёк', self.dialog('Проблема')['text'])
+            self.assertFalse(support.pending_dialog(self.env, self.settings, '22'))
         for _ in range(10): self.submit()
         self.dialog('/support new')
         command = self.dialog('Ещё проблема')['buttons'][0][0]['command']
@@ -158,7 +159,7 @@ class SupportTests(unittest.TestCase):
 
             async def identify(settings, sender):
                 bot.access_details.set({'permissions': [], 'products': [], 'sections': {},
-                                        'support_dialog': support.active_draft(api, settings, str(sender['id']))})
+                                        'support_dialog': support.pending_dialog(api, settings, str(sender['id']))})
                 bot.profile_state.set('done')
                 return False
 

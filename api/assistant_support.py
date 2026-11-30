@@ -73,12 +73,14 @@ def unseal(api, identity, value):
     return privacy.unseal_record(control.directory(api), ('support/' + identity).encode(), encoded)
 
 
-def active_draft(api, settings, actor):
+def pending_dialog(api, settings, actor):
     file = control.directory(api) / 'support' / 'tickets.sqlite3'
     if not file.exists(): return False
     with database(api) as db:
-        return bool(db.execute('SELECT 1 FROM drafts WHERE bot=? AND actor=? AND expires>?',
-                              (scope(settings), actor, time.time())).fetchone())
+        # Keep an expired dialog routed here until the user acknowledges it;
+        # their next problem description must not silently become an AI prompt.
+        return bool(db.execute('SELECT 1 FROM drafts WHERE bot=? AND actor=?',
+                              (scope(settings), actor)).fetchone())
 
 
 def public(api, row):
@@ -195,5 +197,5 @@ def _dialog(api, settings, actor, text, request_id):
         receipt_key = 'receipt/' + bot + '/' + actor + '/' + request_id
         db.execute('INSERT INTO receipts VALUES(?,?,?,?,?,?)', (bot, actor, request_id, fingerprint, seal(api, receipt_key, output), time.time()))
         db.execute('DELETE FROM receipts WHERE bot=? AND actor=? AND request NOT IN (SELECT request FROM receipts WHERE bot=? AND actor=? ORDER BY at DESC LIMIT 32)', (bot, actor, bot, actor))
-        db.execute('DELETE FROM drafts WHERE expires<?', (time.time(),))
+        db.execute('DELETE FROM drafts WHERE bot=? AND actor=? AND expires<?', (bot, actor, time.time()))
         return output
