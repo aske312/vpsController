@@ -162,6 +162,37 @@ class PrivateOperationsTests(unittest.TestCase):
         disabled = yaml.safe_load(relay_privacy.protect_subscription(self.control, yaml.safe_dump(config), selections))
         self.assertEqual(disabled, result)
 
+    def test_stale_policy_blocks_export_with_relay_not_verified_without_changing_it(self):
+        self.enable()
+        registry = self.control.read()
+        route = dict(registry['routes'][0], id='pro-'+'b'*32, listen_port=20006, target_port=33013)
+        registry['routes'].append(route)
+        self.control.write(registry)
+        profile = private.active(self.control, self.host)
+        node = {'name': 'Snell', 'type': 'snell', 'server': AGENT, 'port': 20006,
+                'version': 6, 'psk': 'inner-secret', 'udp': True}
+        selections = {'Snell': {'settings': {'relay_host_id': self.host}}}
+        with self.assertRaises(private.RelayNotVerified):
+            relay_privacy.protect_subscription(self.control, yaml.safe_dump({'proxies': [node]}), selections)
+        self.assertEqual(private.active(self.control, self.host), profile)
+        self.assertEqual(len([row for row in self.agent.calls if row[0] == 'PUT']), 1)
+
+    def test_missing_protected_route_is_reported_as_relay_not_verified(self):
+        self.enable()
+        node = {'name': 'TLS', 'type': 'trojan', 'server': AGENT, 'port': 20999, 'password': 'inner-secret'}
+        with self.assertRaises(private.RelayNotVerified):
+            relay_privacy.protect_subscription(self.control, yaml.safe_dump({'proxies': [node]}),
+                                                {'TLS': {'settings': {'relay_host_id': self.host}}})
+
+    def test_shadowsocks_udp_requires_both_destinations_in_protected_policy(self):
+        self.enable()
+        route = self.control.read()['routes'][0]
+        node = {'name': 'SS', 'type': 'ss', 'server': AGENT, 'port': route['listen_port'],
+                'cipher': 'aes-128-gcm', 'password': 'inner-secret', 'udp': True}
+        with self.assertRaises(private.RelayNotVerified):
+            relay_privacy.protect_subscription(self.control, yaml.safe_dump({'proxies': [node]}),
+                                                {'SS': {'settings': {'relay_host_id': self.host}}})
+
     def test_failed_recheck_revokes_previous_readiness(self):
         self.enable()
         self.probe.side_effect = OSError('path failed')
