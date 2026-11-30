@@ -144,14 +144,6 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
             <p className="campaignFormatHint">{editor.kind === "message" ? "Уведомление — одно сообщение без ответа." : editor.kind === "poll" ? "Голосование — один вопрос с вариантами ответа." : "Анкета — несколько вопросов, включая свободный ответ."}</p>
             <label>{editor.kind === "message" ? "Текст уведомления" : "Вступление"}<textarea rows={3} required={editor.kind === "message"} maxLength={3000} value={editor.text}
               placeholder={editor.kind === "message" ? "Что пользователям нужно знать?" : "Расскажите, зачем нужен опрос и сколько времени он займёт."} onChange={event => setEditor({ ...editor, text: event.target.value })}/></label>
-            <div className="campaignStep"><span>2</span><strong>Получатели</strong><small>{chosenCount} получат рассылку</small></div>
-            <label>Аудитория<select value={editor.audience.mode} onChange={event => setEditor({ ...editor, audience: { mode: event.target.value as Audience["mode"], ids: [] } })}>
-              <option value="all">Все пользователи бота</option><option value="subscribers">С привязанной подпиской</option><option value="selected">Выбранные пользователи</option></select></label>
-            <details className="campaignHelp"><summary>Кто получит рассылку</summary><p>Только пользователи, которые запускали этого бота и не отключили рассылки. Заблокированные исключаются.</p></details>
-            {editor.audience.mode === "selected" && <div className="campaignRecipients"><label>Поиск получателя<input value={search} onChange={event => setSearch(event.target.value)} placeholder="Имя или Telegram ID"/></label>
-              <div className="campaignRecipientList">{visibleRecipients.slice(0,100).map(item => <label key={item.telegram_id}><input type="checkbox" disabled={!item.eligible} checked={selectedIds.has(item.telegram_id)}
-                onChange={event => setEditor({ ...editor, audience: { mode: "selected", ids: event.target.checked ? [...editor.audience.ids, item.telegram_id] : editor.audience.ids.filter(id => id !== item.telegram_id) } })}/>
-                <span>{item.name}<small>{item.telegram_id}{!item.eligible && ` · ${excludedNames[item.excluded_reason]}`}</small></span></label>)}</div>{visibleRecipients.length>100 && <small>Показаны первые 100 пользователей. Уточните поиск, чтобы найти остальных.</small>}</div>}
             {editor.kind !== "message" && <><div className="campaignSectionHeading"><h4>Вопросы</h4><span>Ответы видны владельцу панели</span></div>
               {editor.questions.map((question, index) => <details className="campaignQuestion" key={index} open={index === editor.questions.length - 1}>
                 <summary>Вопрос {index + 1}<span>{question.text || (question.kind === "text" ? "Свободный текст" : "Выбор вариантов")}</span></summary><div className="campaignQuestionFields">
@@ -163,6 +155,14 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
               </div></details>)}
               {editor.kind === "survey" && <button type="button" className="ghostButton" disabled={editor.questions.length >= 10} onClick={() => setEditor({ ...editor, questions: [...editor.questions, newQuestion()] })}><ChatIcon name="plus"/>Добавить вопрос</button>}
               <p className="campaignFormatHint">Вопросы анкеты приходят по одному. Ответы сохраняются отдельно от переписки с AI.</p></>}
+            <div className="campaignStep"><span>2</span><strong>Получатели</strong><small>{chosenCount} получат рассылку</small></div>
+            <label>Аудитория<select value={editor.audience.mode} onChange={event => setEditor({ ...editor, audience: { mode: event.target.value as Audience["mode"], ids: [] } })}>
+              <option value="all">Все пользователи бота</option><option value="subscribers">С привязанной подпиской</option><option value="selected">Выбранные пользователи</option></select></label>
+            <details className="campaignHelp"><summary>Кто получит рассылку</summary><p>Только пользователи, которые запускали этого бота и не отключили рассылки. Заблокированные исключаются.</p></details>
+            {editor.audience.mode === "selected" && <div className="campaignRecipients"><label>Поиск получателя<input value={search} onChange={event => setSearch(event.target.value)} placeholder="Имя или Telegram ID"/></label>
+              <div className="campaignRecipientList">{visibleRecipients.slice(0,100).map(item => <label key={item.telegram_id}><input type="checkbox" disabled={!item.eligible} checked={selectedIds.has(item.telegram_id)}
+                onChange={event => setEditor({ ...editor, audience: { mode: "selected", ids: event.target.checked ? [...editor.audience.ids, item.telegram_id] : editor.audience.ids.filter(id => id !== item.telegram_id) } })}/>
+                <span>{item.name}<small>{item.telegram_id}{!item.eligible && ` · ${excludedNames[item.excluded_reason]}`}</small></span></label>)}</div>{visibleRecipients.length>100 && <small>Показаны первые 100 пользователей. Уточните поиск, чтобы найти остальных.</small>}</div>}
           </fieldset>
           <footer className="campaignEditorFooter"><div className="campaignSendSummary"><strong>{chosenCount} получателей</strong><span>Сначала проверка, затем отправка</span></div><div className="campaignActions"><button type="submit" className="ghostButton" disabled={locked}>Сохранить черновик</button>
             <button type="button" className="primaryButton" disabled={locked || !overview?.ready || !chosenCount} onClick={event => { if (event?.currentTarget.closest('form')?.reportValidity() === false) return; void perform(review); }}>Предварительный просмотр</button>
