@@ -27,7 +27,7 @@ def validate_intent(intent):
 def reconcile(control, intent, *, resume=False):
     from relay_manager import status_snapshot, route_snapshot
     validate_intent(intent)
-    registry = control.read();host = control.host(registry, intent['host_id']);client = control.client(host)
+    registry = control.read();host = control.host(registry, intent['host_id']);client = control.client(host, allow_disabled=True)
     identity = intent['operation_id'];path = '/v1/activation/'+identity
     try:
         result = receipt(client.request('GET', path), identity)
@@ -66,7 +66,7 @@ def reconcile(control, intent, *, resume=False):
 def perform(control, payload, identity):
     from relay_manager import status_snapshot
     control.require_clear();registry = control.checked(payload['expected_revision'])
-    host = control.host(registry, payload['host_id']);client = control.client(host)
+    host = control.host(registry, payload['host_id']);client = control.client(host, allow_disabled=True)
     status = status_snapshot(client.request('GET', '/v1/status'))
     if 'activation-v1' not in status.get('capabilities', []):
         raise ValueError('Для отключения без удаления требуется обновление Relay Agent')

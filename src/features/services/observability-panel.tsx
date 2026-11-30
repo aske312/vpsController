@@ -97,9 +97,10 @@ export function ObservabilityPanel({ request, busy, services = [] }: { request: 
     finally { setWorking(false); }
   };
   const eventLines = data?.events.map(event => `${at(event.at)}  ${event.service}  ${event.method} ${event.route}  ${event.status}  ${event.duration_ms}ms  ${event.reason || "—"}  request=${event.request_id || "—"}  profile=${event.profile_id || "—"}`) ?? [];
-  return <section className="servicesLog servicesObservability">
-    <div className="operationsTitle"><p className="eyebrow">OBSERVABILITY</p><h3>Запросы и ошибки</h3></div>
-    <div className="operationsBody">
+  return <article className="servicesOperations servicesObservability">
+    <header className="servicesOperationsHead"><div><p className="eyebrow">OBSERVABILITY</p><h2>Диагностика и события</h2></div></header>
+    <div className="servicesOperationsGrid">
+    <section className="servicesLog"><div className="operationsTitle"><p className="eyebrow">REQUEST EVENTS</p><h3>Запросы и ошибки</h3></div><div className="operationsBody">
       <div className="servicesLogControls">
         <label className="opsField">Период<select value={minutes} disabled={blocked} onChange={event => { setMinutes(Number(event.target.value)); setJournal(undefined); }}><option value={60}>Час</option><option value={1440}>Сутки</option><option value={10080}>Неделя</option></select></label>
         <label className="opsField">Слой<select value={service} disabled={blocked} onChange={event => setService(event.target.value)}><option value="">Все</option><option value="panel">Панель</option><option value="mihomo">Mihomo</option></select></label>
@@ -115,9 +116,11 @@ export function ObservabilityPanel({ request, busy, services = [] }: { request: 
         <div className="observabilityTerminal" role="region" aria-label="Последние события" tabIndex={0}>{data.events.length ? data.events.map((event, index) => <div className={event.status >= 400 ? "isError" : ""} key={event.id}>{eventLines[index]}</div>) : <span className="observabilityEmpty">Событий в выбранном окне нет.</span>}</div></details>}
       </>}
 
-      <button type="button" className="ghostButton" disabled={blocked} onClick={() => void observeConnections()}>Проверить соединения</button>
+      </div></section>
+      <section className="servicesLog"><div className="operationsTitle"><p className="eyebrow">CONNECTIONS</p><h3>Каналы Mihomo</h3></div><div className="operationsBody"><button type="button" className="ghostButton" disabled={blocked} onClick={() => void observeConnections()}>Проверить соединения</button>
       {connections && <p>{connections.available ? `Активных каналов: ${connections.observed_active_channels}. Установленных соединений: ${connections.established_connections ?? "полный счётчик недоступен"}; подтверждено доступными счётчиками: ${connections.known_established_connections}. Каналов без счётчика: ${connections.channels_without_connection_count}.` : "Наблюдения транспорта Mihomo недоступны."}</p>}
-      <details className="observabilityJournal"><summary><strong>Журналы сервисов и системы</strong><small>Источник, уровень и период</small></summary>
+      </div></section>
+      <section className="servicesLog"><div className="operationsTitle"><p className="eyebrow">SERVICE JOURNAL</p><h3>Журналы служб</h3></div><div className="operationsBody">
         <div className="servicesLogControls">
           <label className="opsField">Источник<select value={journalService} disabled={blocked} onChange={event => { setJournalService(event.target.value); setJournal(undefined); }}>
             <option value="application">Приложение</option><option value="system">Система</option><option value="dns">DNS · systemd-resolved</option><option value="gateway">Gateway · Caddy</option>
@@ -127,9 +130,9 @@ export function ObservabilityPanel({ request, busy, services = [] }: { request: 
           <button type="button" className="ghostButton" disabled={blocked} onClick={() => void readJournal()}>Показать журнал</button>
         </div>
         {journal && <><div className="observabilityTerminalHead"><small>Показано строк: {journal.length} · максимум 120</small><button type="button" className="ghostButton" disabled={!journal.length} onClick={() => downloadLog(journal.join("\n"), "service-journal.log")}>Скачать показанные строки</button></div><pre className="observabilityTerminal" tabIndex={0} aria-label="Журнал службы">{journal.length ? journal.join("\n") : "Записей по выбранным фильтрам нет."}</pre></>}
-      </details>
-      <LiveObservation request={request} services={services}/>
-      {draft && <form className="observabilityPolicy" onSubmit={event => { event.preventDefault(); void save(); }}>
+      </div></section>
+      <section className="servicesLog"><div className="operationsTitle"><p className="eyebrow">LIVE VIEW</p><h3>Наблюдение</h3></div><div className="operationsBody"><LiveObservation request={request} services={services}/></div></section>
+      {draft && <section className="servicesLog"><div className="operationsTitle"><p className="eyebrow">EVENT STORAGE</p><h3>Хранение событий</h3></div><form className="operationsBody observabilityPolicy" onSubmit={event => { event.preventDefault(); void save(); }}>
         <div className="servicesLogControls">
           <LogSwitch label="Собирать события" checked={draft.enabled} disabled={blocked} onChange={enabled => setDraft({ ...draft, enabled })}/>
           <LogSwitch label="Сохранять только ошибки" checked={draft.errors_only} disabled={blocked} onChange={errors_only => setDraft({ ...draft, errors_only })}/>
@@ -138,7 +141,7 @@ export function ObservabilityPanel({ request, busy, services = [] }: { request: 
         </div>
         <p>Сокращение срока или лимита удаляет старые события. При сохранении только ошибок успешные выдачи в статистике не учитываются.</p>
         <div className="servicesLogActions"><button className="servicePrimary" disabled={blocked}>Сохранить сбор событий</button><button type="button" className="ghostButton" disabled={blocked || !data} onClick={() => setDraft(data?.settings)}>Отменить правки</button></div>
-      </form>}
+      </form></section>}
     </div>
-  </section>;
+  </article>;
 }

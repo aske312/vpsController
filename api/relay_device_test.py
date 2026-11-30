@@ -70,6 +70,8 @@ def attach(api, result):
             if key not in latest or value['created_at'] > latest[key]['created_at']: latest[key] = value
         except (OSError, ValueError, KeyError, TypeError): continue
     for host in result['hosts']:
+        if host.get('enabled', True) is False:
+            continue
         for route in host['routes']:
             value = latest.get((host['id'], route['id']))
             if not value: continue

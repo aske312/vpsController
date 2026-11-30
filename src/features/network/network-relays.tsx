@@ -74,8 +74,8 @@ export function useNetworkRelays({ request, admit, operation, onOperation, busy,
     const timer = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timer);
   }, [load, refreshKey]);
-  const testingDevice = status?.hosts.some(host => host.routes.some(route => ["preparing", "awaiting_client", "processing"].includes(route.device_test?.state || "")) || host.agent_update?.polling);
-  const pollInterval = testingDevice ? 3000 : status?.hosts.some(host => host.capabilities?.includes("interval-diagnostics-v1") && host.routes.length > 0) ? 15000 : 0;
+  const testingDevice = status?.hosts.some(host => host.enabled !== false && (host.routes.some(route => ["preparing", "awaiting_client", "processing"].includes(route.device_test?.state || "")) || host.agent_update?.polling));
+  const pollInterval = testingDevice ? 3000 : status?.hosts.some(host => host.enabled !== false && host.capabilities?.includes("interval-diagnostics-v1") && host.routes.length > 0) ? 15000 : 0;
   useEffect(() => {
     if (!pollInterval) return;
     const timer = window.setInterval(() => { if (document.visibilityState !== "hidden") void load(); }, pollInterval);

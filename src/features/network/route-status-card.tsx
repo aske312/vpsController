@@ -21,11 +21,11 @@ export function RouteStatusCard({ title, address, types, icon, country, cdn, sum
   return <button type="button" className="routeLibraryRow" data-state={summary.state} data-kind={icon} aria-haspopup="dialog" aria-label={`Открыть ${title}`} onClick={onOpen}>
     <span className="routeCardHeading">
       <span className="routeCardIcon" aria-hidden="true"><RouteResourceIcon kind={icon} country={country} cdn={cdn} /></span>
-      <span className="routeCardTypes" aria-label="Тип адреса">{types.map(type => <span key={type}>{type}</span>)}</span>
-    </span>
     <span className="routeCardIdentity">
       <strong title={title}>{title}</strong>
       {address && address !== title && <code>{address}</code>}
+    </span>
+      <span className="routeCardTypes" aria-label="Тип адреса">{types.map(type => <span key={type}>{type}</span>)}</span>
     </span>
     <span className="routeCardFacts">{details.map(detail => <span className="routeCardFact" key={detail.label}>
       <span>{detail.label}</span><span>{detail.value}</span>

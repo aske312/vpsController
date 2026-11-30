@@ -69,8 +69,10 @@ def missing_request(api, host_id, identity):
 
 
 def annotate(api, hosts):
-    release = latest() if hosts else None
+    release = latest() if any(host.get('enabled', True) for host in hosts) else None
     for host in hosts:
+        if host.get('enabled', True) is False:
+            continue
         available = {'state': 'unknown'}
         if release and host.get('state') == 'connected':
             try:

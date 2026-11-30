@@ -55,7 +55,7 @@ export function ApplicationView({ application, services, applicationVersion, app
               <div>
                 <p className="eyebrow">APPLICATION CONTROL PLANE</p>
                 <h2>Runtime и управление</h2>
-                <span>Основные операции выполняются через системный task runner и отображаются в общем progress dock.</span>
+                <span>Состояние компонентов и управление приложением.</span>
               </div>
               <div className="applicationControlBadges">
                 <span>API {apiRuntime.label}</span>
@@ -64,14 +64,14 @@ export function ApplicationView({ application, services, applicationVersion, app
             </header>
 
             <div className="applicationRuntimeList">
-              <div className={apiRuntime.tone}>
+              <div className={apiRuntime.tone} title={apiRuntime.reason}>
                 <i />
-                <span><strong>API панели</strong><small>{apiRuntime.reason} · autostart {autostart}</small></span>
+                <span><strong>API панели</strong><small>Автозапуск: {application?.api.enabled == null ? "неизвестен" : application.api.enabled ? "включён" : "выключен"}</small></span>
                 <b>{apiRuntime.label}</b>
               </div>
-              {runtimeItems.map((container, index) => <div className={container.presentation.tone} key={`${container.Name || container.Service}-${index}`}>
+              {runtimeItems.map((container, index) => <div className={container.presentation.tone} title={container.presentation.reason} key={`${container.Name || container.Service}-${index}`}>
                 <i />
-                <span><strong>{container.component_name || container.Service || `Компонент ${index + 1}`}</strong><small>{container.purpose} · {container.presentation.reason}</small></span>
+                <span><strong>{container.component_name || container.Service || `Компонент ${index + 1}`}</strong></span>
                 <b>{container.presentation.label}</b>
               </div>)}
             </div>

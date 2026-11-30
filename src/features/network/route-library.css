@@ -24,7 +24,7 @@
 [data-network-page] .routeLibraryHeader p:last-child { margin:7px 0 0; color:var(--muted); font-size:13px; }
 [data-network-page] .routeLibraryHeaderActions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:10px; }
 [data-network-page] .routeLibraryList, [data-network-page] .routeServerGrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr)); gap:14px; padding:12px 18px 18px; align-items:stretch; }
-[data-network-page] .routeLibraryRow { display:flex; flex-direction:column; gap:16px; min-width:0; width:100%; min-height:224px; padding:18px; border:1px solid var(--line); border-radius:12px; background:var(--panel-inset); color:var(--text); text-align:left; cursor:pointer; font-family:var(--ui-font); transition:border-color .15s,background .15s; }
+[data-network-page] .routeLibraryRow { display:flex; flex-direction:column; gap:10px; min-width:0; width:100%; min-height:0; padding:12px; border:1px solid var(--line); border-radius:12px; background:var(--panel-inset); color:var(--text); text-align:left; cursor:pointer; font-family:var(--ui-font); transition:border-color .15s,background .15s; }
 [data-network-page] .routeLibraryRow:hover { border-color:var(--cyan); background:color-mix(in srgb,var(--cyan) 3%,var(--panel-inset)); }
 [data-network-page] .routeLibraryRow:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
 [data-network-page] .routeCardHeading { display:flex; align-items:center; gap:10px; min-width:0; }
@@ -162,3 +162,9 @@
   [data-network-page] .networkRouteEditor .networkEndpointInput { flex-wrap:wrap; }
   [data-network-page] .networkRouteEditor .networkEndpointPrimaryField { flex-basis:100%; }
 }
+[data-network-page] .routeCardHeading { align-items:flex-start; }
+[data-network-page] .routeCardHeading .routeCardIdentity { flex:1; gap:3px; }
+[data-network-page] .routeCardHeading .routeCardIdentity strong { font-size:14px; }
+[data-network-page] .routeCardTypes { margin-left:auto; }
+[data-network-page] .routeCardFacts { gap:5px; }
+[data-network-page] .routeCardFooter { padding-top:8px; }

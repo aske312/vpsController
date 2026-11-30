@@ -71,6 +71,31 @@ class ActivationTests(unittest.TestCase):
         self.switch(True,'e'*32)
         self.assertTrue(self.control.read()['hosts'][0]['enabled']);self.assertEqual(self.control.read()['routes'],before['routes'])
 
+    def test_disabled_inventory_and_address_views_never_contact_agent(self):
+        self.switch(False)
+        calls = list(self.agent.calls)
+        for options in ({}, {'probe': False}, {'addresses_only': True}):
+            host = self.control.public(**options)['hosts'][0]
+            self.assertFalse(host['enabled'])
+            self.assertEqual(host['routes'][0]['state'], 'disabled')
+            self.assertEqual(self.agent.calls, calls)
+        reopened = RelayManager(self.root, ORIGIN, lambda *_: self.agent)
+        self.assertFalse(reopened.public()['hosts'][0]['enabled'])
+        self.assertEqual(self.agent.calls, calls)
+
+    def test_existing_client_cannot_poll_disabled_host_and_enable_restores_requests(self):
+        client = self.control.client(self.control.read()['hosts'][0])
+        self.switch(False)
+        calls = list(self.agent.calls)
+        for method, path in [('GET', '/v1/status'), ('GET', '/v1/routes'), ('GET', '/v1/measurements/'+'f'*32)]:
+            with self.assertRaises(ValueError):
+                client.request(method, path)
+        self.assertEqual(self.agent.calls, calls)
+        self.switch(True, 'e'*32)
+        self.assertTrue(client.request('GET', '/v1/status')['enabled'])
+        self.assertEqual(self.control.public()['hosts'][0]['state'], 'connected')
+        self.assertEqual(self.control.validate_client_address(self.host), AGENT)
+
     def test_lost_ack_is_resolved_by_read_with_one_put(self):
         self.agent.lose_ack=True;self.switch(False)
         self.assertEqual(sum(method=='PUT' for method,_ in self.agent.calls),1)

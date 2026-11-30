@@ -161,17 +161,21 @@
 .opsField select,.opsField input:not([type='checkbox']) { width:100%; min-width:0; height:28px; padding:3px 5px; font-size:11px; }
 .opsField.toggle { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .servicesLogControls .opsField { min-height:28px; }
-.servicesObservability { grid-template-columns:150px minmax(0,1fr); }
-.servicesObservability .servicesLogControls { grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); margin-block:10px; }
+.servicesObservability .servicesLog { grid-template-columns:150px minmax(0,1fr); }
+.servicesObservability .servicesLogControls { grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); margin:0; gap:8px 12px; }
+.servicesObservability .operationsBody > button { justify-self:start; }
+.servicesObservability .ghostButton { display:inline-flex; align-items:center; justify-content:center; min-height:28px; padding:5px 9px; font-size:11px; }
+.servicesObservability .opsField { color:var(--muted); font-size:11px; }
+.servicesObservability .observabilityPolicy { border:0; padding:0; }
 .servicesObservability .opsField input { min-width:0; width:100%; }
 .servicesObservability table { width:100%; border-collapse:collapse; font-size:12px; }
 .servicesObservability th,.servicesObservability td { padding:8px; text-align:left; vertical-align:top; border-bottom:1px solid rgba(121,151,174,.16); }
 .servicesObservability details { margin-block:12px; }
 .servicesObservability summary { cursor:pointer; }
-.observabilityStats { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:12px; margin:12px 0; }
+.observabilityStats { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:8px; margin:4px 0; }
 .observabilityStats > div { padding:10px 12px; border:1px solid rgba(121,151,174,.16); border-radius:8px; }
 .observabilityStats dt { color:var(--muted); font-size:11px; }
-.observabilityStats dd { margin:6px 0 0; font:600 20px var(--font-mono); }
+.observabilityStats dd { margin:4px 0 0; font:600 16px var(--technical-font); }
 .observabilityTerminalHead { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin:12px 0 6px; }
 .observabilityTerminal { max-height:26rem; min-width:0; overflow:auto; padding:12px; margin:0; border:1px solid rgba(121,151,174,.22); border-radius:8px; background:#09131d; color:#bdcdda; font:11px/1.9 var(--font-mono),monospace; white-space:pre-wrap; overflow-wrap:anywhere; tab-size:2; }
 .observabilityTerminal > div { padding:4px 0; border-bottom:1px solid rgba(121,151,174,.1); }
@@ -183,7 +187,7 @@
 .observabilityConsole,.observabilityJournal { border:1px solid rgba(121,151,174,.2); border-radius:9px; background:rgba(8,21,31,.4); padding:12px; }
 .observabilityConsole > summary,.observabilityJournal > summary { padding:3px 0; color:#c8d8e3; font-size:12px; }
 .observabilityJournal > summary small { display:inline-block; color:var(--muted); margin-left:12px; font-size:10px; }
-.observabilityConsole .observabilityTerminal { min-height:280px; max-height:65vh; }
+.observabilityConsole .observabilityTerminal { min-height:0; max-height:320px; }
 .observabilityJournal .servicesLogControls { border-top:1px solid rgba(121,151,174,.14); padding-top:12px; }
 .observabilityJournal .observabilityTerminal { min-height:220px; }
 .servicesObservability .operationsBody > p,.observabilityPolicy > p { color:var(--muted); font-size:11px; line-height:1.6; }
@@ -293,3 +297,4 @@
   .servicesLogActions { justify-content:flex-start; }
   .maintenanceControls,.maintenanceControls.weekly { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
+@media (max-width:700px) { .servicesObservability .servicesLog { grid-template-columns:minmax(0,1fr); }.servicesObservability .servicesLogControls { grid-template-columns:repeat(2,minmax(0,1fr)); } }

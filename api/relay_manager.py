@@ -148,8 +148,24 @@ class RelayManager:
             raise OperationConflict('Реестр relay изменился; обновите данные и проверьте черновик')
         return value
 
-    def client(self, host):
-        return self.client_factory(host['agent_url'], host['token'], host['certificate_sha256'])
+    def client(self, host, *, allow_disabled=False):
+        client = self.client_factory(host['agent_url'], host['token'], host['certificate_sha256'])
+        if allow_disabled:
+            return client
+        control = self
+        class ManagedClient:
+            def __getattr__(self, key):
+                return getattr(client, key)
+
+            def __setattr__(self, key, value):
+                setattr(client, key, value)
+
+            def request(self, *args, **kwargs):
+                current = next((row for row in control.read()['hosts'] if row['id'] == host['id']), host)
+                if current.get('enabled', True) is False:
+                    raise ValueError('Relay отключён; соединения и проверки приостановлены')
+                return client.request(*args, **kwargs)
+        return ManagedClient()
 
     def addresses(self, host):
         try:
@@ -510,6 +526,9 @@ class RelayManager:
             public.update(token_configured=True, state='unknown', routes=[], foreign_routes=0)
             public['enabled'] = host.get('enabled', True)
             owned = [item for item in registry['routes'] if item['host_id'] == host['id']]
+            if not public['enabled']:
+                public['routes'] = [{**route, 'state': 'disabled', 'target_verified': False} for route in owned]
+                return public
             if not probe or addresses_only:
                 # Registry addresses are useful before agent I/O completes, but
                 # carry no live state, counters or saved readiness evidence.

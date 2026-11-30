@@ -3362,6 +3362,8 @@ def resume_relay_client(result_id: str, payload: RelayClientResume, _: None = De
 
 
 def prepare_relay_probe(route, host, consumer_id):
+    if host.get('enabled', True) is False:
+        raise network_probe.ProbeUnavailable('Relay отключён; проверки адреса приостановлены')
     if not consumer_id.startswith('mihomo:'):
         raise network_probe.ProbeUnavailable('PRO использует только подключения подписки Mihomo')
     from dataclasses import replace
@@ -3448,6 +3450,8 @@ def check_relay_route(host_id: str, route_id: str, consumer_id: str, mode: Liter
 
 
 def prepare_relay_media_probe(route, host, consumer_id):
+    if host.get('enabled', True) is False:
+        raise network_probe.ProbeUnavailable('Relay отключён; проверки адреса приостановлены')
     if not consumer_id.startswith('mihomo:'):
         raise network_probe.ProbeUnavailable('PRO использует только подключения подписки Mihomo')
     return relay_test_peer.base_plan(sys.modules[__name__], route, host, consumer_id)
