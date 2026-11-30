@@ -113,7 +113,12 @@ class SupportTests(unittest.TestCase):
         with self.assertRaises(HTTPException): self.dialog('/support cancel', request=request)
         with patch.object(support.time, 'time', return_value=4000000000):
             self.assertTrue(support.pending_dialog(self.env, self.settings, '22'))
-            self.assertIn('истёк', self.dialog('Проблема')['text'])
+            expired_request = uuid.uuid4().hex
+            expired = self.dialog('Проблема', request=expired_request)
+            self.assertIn('истёк', expired['text'])
+            self.assertTrue(support.pending_dialog(self.env, self.settings, '22'))
+            self.assertEqual(self.dialog('Проблема', request=expired_request), expired)
+            self.dialog('/support cancel')
             self.assertFalse(support.pending_dialog(self.env, self.settings, '22'))
         for _ in range(10): self.submit()
         self.dialog('/support new')

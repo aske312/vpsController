@@ -197,5 +197,4 @@ def _dialog(api, settings, actor, text, request_id):
         receipt_key = 'receipt/' + bot + '/' + actor + '/' + request_id
         db.execute('INSERT INTO receipts VALUES(?,?,?,?,?,?)', (bot, actor, request_id, fingerprint, seal(api, receipt_key, output), time.time()))
         db.execute('DELETE FROM receipts WHERE bot=? AND actor=? AND request NOT IN (SELECT request FROM receipts WHERE bot=? AND actor=? ORDER BY at DESC LIMIT 32)', (bot, actor, bot, actor))
-        db.execute('DELETE FROM drafts WHERE bot=? AND actor=? AND expires<?', (bot, actor, time.time()))
         return output
