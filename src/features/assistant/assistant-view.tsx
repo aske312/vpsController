@@ -690,11 +690,11 @@ export function AssistantView({ active, onOpenChat, request, refreshKey, busy, o
         </select></label>}
     </SettingsDialog>}
     {panel !== "chat" && <>
-      <section className={`mcpHero noderaHero ${panel !== "settings" ? "isTelegram" : ""} ${panel === "campaigns" || panel === "support" ? "isCampaigns" : ""}`}>
+      <section className={`mcpHero noderaHero ${panel !== "settings" ? "isTelegram" : ""}`}>
         <div className="noderaHeroContent">
           <div className="mcpIdentity">
             <ProtocolIcon protocol={panel !== "settings" ? "nodera-bot" : "nodera"}/>
-            <div><span className="eyebrow">NODERA</span><h1>{panels.find(item => item.id === panel)?.label}</h1><p className="noderaHeroDescription">{panel === "campaigns" ? "Оповещения и обратная связь с пользователями вашего Telegram-бота." : panel === "users" ? "Кто общается с ассистентом и какие действия ему доступны." : "Подключения AI, модель по умолчанию и инструменты ассистента."}</p></div>
+            <div><span className="eyebrow">NODERA</span><h1>{panels.find(item => item.id === panel)?.label}</h1><p className="noderaHeroDescription">{panel === "campaigns" ? "Сообщения, голосования и анкеты для пользователей Telegram." : panel === "support" ? "Обращения пользователей Telegram и их статус обработки." : panel === "users" ? "Кто общается с ассистентом и какие действия ему доступны." : "Подключения AI, модель по умолчанию и инструменты ассистента."}</p></div>
 
           </div>
           <dl className="noderaHeroFacts">

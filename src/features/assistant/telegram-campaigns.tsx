@@ -117,13 +117,13 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
     (historyFilter === "all" || (historyFilter === "finished" ? item.state === "completed" || item.state === "closed" : item.state === historyFilter)));
 
   return <section className="campaignWorkspace" hidden={!active} aria-label="Рассылки владельца">
-    <div className="campaignToolbar"><div><strong>Сообщения пользователям</strong><span className="campaignAudienceCount">{overview ? `${overview.recipients.filter(item => item.eligible).length} доступных получателей · Telegram` : "Telegram"}</span></div>
-      <button type="button" className="primaryButton" disabled={locked || Boolean(editor)} onClick={() => begin()}><ChatIcon name="plus"/>Создать рассылку</button></div>
+    <header className="noderaSettings noderaBlockHead campaignToolbar"><div><h2>Сообщения пользователям</h2><span className="campaignAudienceCount">{overview ? `${overview.recipients.filter(item => item.eligible).length} доступных получателей · Telegram` : "Telegram"}</span></div>
+      <button type="button" className="primaryButton" disabled={locked || Boolean(editor)} onClick={() => begin()}><ChatIcon name="plus"/>Создать рассылку</button></header>
     {!overview && !error && <p role="status">Загружаем рассылки…</p>}
     {overview && !overview.ready && <div className="campaignSetup"><strong>Подготовьте Telegram-бота</strong><p>Для отправки и сбора ответов включите NoderaBot и обновите Nodera. Черновики можно создавать сейчас.</p>
       <button type="button" className="ghostButton" disabled={locked} onClick={() => void onUpdate()}>Обновить Nodera</button></div>}
     <div className="campaignColumns">
-      <aside className="campaignHistory" aria-label="История рассылок">
+      <aside className="noderaSettings campaignHistory" aria-label="История рассылок">
         <h3>Рассылки <span>{overview?.items.length ?? 0}</span></h3>
         <input type="search" aria-label="Поиск рассылок" placeholder="Найти рассылку" value={historySearch} onChange={event => setHistorySearch(event.target.value)}/>
         <div className="campaignHistoryFilters" aria-label="Статус рассылок">{([['all','Все'],['draft','Черновики'],['active','Активные'],['finished','Завершённые']] as const).map(([key,label]) => <button key={key} type="button" aria-pressed={historyFilter === key} onClick={() => setHistoryFilter(key)}>{label}</button>)}</div>
