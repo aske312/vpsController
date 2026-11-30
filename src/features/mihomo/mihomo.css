@@ -397,6 +397,7 @@
 .mihomoDeviceIdentity b { color:#dce8ef; font-size:11px; }
 .mihomoDeviceClientBadge { display:inline-block; margin-right:6px; padding:2px 5px; border:1px solid rgba(134,117,227,.25); border-radius:5px; background:rgba(92,75,180,.12); color:#b8adf4; font:700 9px var(--font-mono); vertical-align:middle; white-space:nowrap; }
 .mihomoDeviceIdentity small { margin-top:3px; color:#657a89; font:8px var(--font-mono); }
+.mihomoDeviceIdentity em { display:block; margin-top:4px; color:#8b9dab; font:normal 10px/1.5 var(--font-mono); overflow-wrap:anywhere; }
 .mihomoDeviceTotals { display:grid; grid-template-columns:minmax(72px,max-content) minmax(80px,max-content) minmax(100px,1fr); gap:7px; }
 .mihomoDeviceTotals > span { min-width:0; padding:7px 9px; border-left:2px solid rgba(134,117,227,.35); background:rgba(10,20,29,.52); }
 .mihomoDeviceTotals small,.mihomoDeviceTotals b { display:block; }
