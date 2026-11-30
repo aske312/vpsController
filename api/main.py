@@ -53,6 +53,7 @@ import assistant_privacy
 import assistant_personalization
 import assistant_contacts
 import assistant_campaigns
+import assistant_support
 import assistant_commands
 import assistant_chat_commands
 import assistant_bot_history
@@ -702,6 +703,8 @@ def telegram_setup_save(payload: assistant_telegram_setup.Credentials, auth: tup
 @app.post('/api/assistant/bot-command')
 def nodera_command(payload: assistant_commands.Command, settings: dict = Depends(require_nodera_bot_transport),
                    actor: str = Header(default='', alias='X-MCP-Actor')) -> dict:
+    if (payload.command.strip().split() or [''])[0].split('@')[0].lower() == '/support':
+        return assistant_support.dialog(sys.modules[__name__], settings, actor, payload.command, payload.request_id)
     import assistant_bot_views
     presentation = assistant_bot_views.view(sys.modules[__name__], actor, payload.command, payload.request_id)
     if presentation is not None: return presentation
@@ -752,6 +755,24 @@ def nodera_bot_users(_: None = Depends(require_token)) -> dict:
 @app.get('/api/assistant/campaigns')
 def campaign_list(_: None = Depends(require_token)) -> dict:
     return assistant_campaigns.overview(sys.modules[__name__])
+
+
+@app.get('/api/assistant/support')
+def support_list(status: str = Query(default='', pattern='^(|new|in_progress|resolved)$'),
+                 search: str = Query(default='', max_length=120), offset: int = Query(default=0, ge=0, le=10000),
+                 _: None = Depends(require_token)) -> dict:
+    return assistant_support.overview(sys.modules[__name__], status, search, offset)
+
+
+@app.patch('/api/assistant/support/{identity}')
+def support_update(identity: str, payload: assistant_support.Update, _: None = Depends(require_token)) -> dict:
+    return assistant_support.update(sys.modules[__name__], identity, payload)
+
+
+@app.post('/api/assistant/bot-support')
+def support_input(payload: assistant_contacts.ProfileDialog, settings: dict = Depends(require_nodera_bot_transport),
+                  actor: str = Header(default='', alias='X-MCP-Actor')) -> dict:
+    return assistant_support.dialog(sys.modules[__name__], settings, actor, payload.text, payload.request_id)
 
 
 @app.post('/api/assistant/campaigns')

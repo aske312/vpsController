@@ -196,6 +196,8 @@ def remember(api, settings, contact, actor):
         access['onboarding'] = saved.get('onboarding', 'new')
         access['admin_dialog'] = bool(saved.get('admin_dialog')) and roles.allows(settings,actor,'subscriptions_admin')
         access['telegram_dialog'] = bool(saved.get('telegram_dialog', {}).get('expires', 0) > time.time()) and roles.allows(settings,actor,'telegram_read')
+        import assistant_support
+        access['support_dialog'] = assistant_support.active_draft(api, settings, actor)
         known = observed(api, settings)
         previous = next((row for row in known if row['telegram_id'] == contact.telegram_id), None)
         details = contact.model_dump(exclude={'is_bot'})

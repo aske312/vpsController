@@ -45,6 +45,8 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [historySearch, setHistorySearch] = useState("");
+  const [historyFilter, setHistoryFilter] = useState<"all" | "draft" | "active" | "finished">("all");
   const [offset, setOffset] = useState(0);
   const writing = useRef(false);
   const dirty = Boolean(editor && JSON.stringify(editor) !== baseline);
@@ -111,9 +113,11 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
   const selectedIds = new Set(editor?.audience.ids ?? []);
   const visibleRecipients = (overview?.recipients ?? []).filter(item => `${item.name} ${item.telegram_id}`.toLowerCase().includes(search.toLowerCase()));
   const chosenCount = overview?.recipients.filter(item => item.eligible && (editor?.audience.mode === "all" || editor?.audience.mode === "subscribers" && item.subscriber || selectedIds.has(item.telegram_id))).length ?? 0;
+  const history = overview?.items.filter(item => item.title.toLowerCase().includes(historySearch.toLowerCase()) &&
+    (historyFilter === "all" || (historyFilter === "finished" ? item.state === "completed" || item.state === "closed" : item.state === historyFilter)));
 
   return <section className="campaignWorkspace" hidden={!active} aria-label="Рассылки владельца">
-    <div className="campaignToolbar"><span className="campaignAudienceCount">{overview ? `${overview.recipients.filter(item => item.eligible).length} получателей · Telegram` : "Telegram"}</span>
+    <div className="campaignToolbar"><div><strong>Сообщения пользователям</strong><span className="campaignAudienceCount">{overview ? `${overview.recipients.filter(item => item.eligible).length} доступных получателей · Telegram` : "Telegram"}</span></div>
       <button type="button" className="primaryButton" disabled={locked || Boolean(editor)} onClick={() => begin()}><ChatIcon name="plus"/>Создать рассылку</button></div>
     {!overview && !error && <p role="status">Загружаем рассылки…</p>}
     {overview && !overview.ready && <div className="campaignSetup"><strong>Подготовьте Telegram-бота</strong><p>Для отправки и сбора ответов включите NoderaBot и обновите Nodera. Черновики можно создавать сейчас.</p>
@@ -121,21 +125,26 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
     <div className="campaignColumns">
       <aside className="campaignHistory" aria-label="История рассылок">
         <h3>Рассылки <span>{overview?.items.length ?? 0}</span></h3>
+        <input type="search" aria-label="Поиск рассылок" placeholder="Найти рассылку" value={historySearch} onChange={event => setHistorySearch(event.target.value)}/>
+        <div className="campaignHistoryFilters" aria-label="Статус рассылок">{([['all','Все'],['draft','Черновики'],['active','Активные'],['finished','Завершённые']] as const).map(([key,label]) => <button key={key} type="button" aria-pressed={historyFilter === key} onClick={() => setHistoryFilter(key)}>{label}</button>)}</div>
         {overview?.items.length === 0 && <p>Пока нет рассылок. Создайте уведомление или задайте пользователям вопрос.</p>}
-        {overview?.items.map(item => <button type="button" key={item.id} className="campaignHistoryItem" aria-pressed={selection === item.id}
+        {Boolean(overview?.items.length) && history?.length === 0 && <p>По этим условиям рассылок нет.</p>}
+        {history?.map(item => <button type="button" key={item.id} className="campaignHistoryItem" aria-pressed={selection === item.id}
           disabled={locked || Boolean(editor)} onClick={() => { setSelection(item.id); setDetail(undefined); setOffset(0); }}>
           <strong>{item.title}</strong><span>{kindNames[item.kind]} · {stateNames[item.state]}</span>
-          <small>{date(item.created_at)}{item.state !== "draft" && ` · ${item.respondents}/${item.recipient_count} ответили`}</small></button>)}
+          <small>{date(item.created_at)}{item.state !== "draft" && (item.kind === "message" ? ` · ${item.delivery_counts.sent ?? 0}/${item.recipient_count} отправлено` : ` · ${item.respondents}/${item.recipient_count} ответили`)}</small></button>)}
       </aside>
       <div className="campaignMain">
         {editor ? <form className="campaignEditor" onInvalidCapture={event => { (event.target as HTMLElement).closest("details")?.setAttribute("open", ""); }} onSubmit={event => { event.preventDefault(); void perform(async () => { await saveDraft(); notify.success("Черновик сохранён"); }); }}>
-          <div className="campaignSectionHeading"><h3>{editor.revision ? "Черновик" : "Новая рассылка"}</h3><span>{editor.revision ? "Сохранён" : "Не отправлена"}</span></div>
+          <div className="campaignSectionHeading"><h3>{editor.revision ? "Черновик" : "Новая рассылка"}</h3><span>{dirty ? "Есть изменения" : editor.revision ? "Сохранён" : "Не отправлена"}</span></div>
           <fieldset disabled={locked}>
+            <div className="campaignStep"><span>1</span><strong>Сообщение</strong><small>Выберите формат и заполните текст</small></div>
             <div className="campaignFormRow"><label>Формат<select value={editor.kind} onChange={event => changeKind(event.target.value as Draft["kind"])}>{Object.entries(kindNames).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>
             <label>Название<input required maxLength={120} value={editor.title} placeholder="Например, плановые работы" onChange={event => setEditor({ ...editor, title: event.target.value })}/></label></div>
+            <p className="campaignFormatHint">{editor.kind === "message" ? "Уведомление — одно сообщение без ответа." : editor.kind === "poll" ? "Голосование — один вопрос с вариантами ответа." : "Анкета — несколько вопросов, включая свободный ответ."}</p>
             <label>{editor.kind === "message" ? "Текст уведомления" : "Вступление"}<textarea rows={3} required={editor.kind === "message"} maxLength={3000} value={editor.text}
               placeholder={editor.kind === "message" ? "Что пользователям нужно знать?" : "Расскажите, зачем нужен опрос и сколько времени он займёт."} onChange={event => setEditor({ ...editor, text: event.target.value })}/></label>
-            <div className="campaignSectionHeading"><h4>Получатели</h4><span>{chosenCount} доступно</span></div>
+            <div className="campaignStep"><span>2</span><strong>Получатели</strong><small>{chosenCount} получат рассылку</small></div>
             <label>Аудитория<select value={editor.audience.mode} onChange={event => setEditor({ ...editor, audience: { mode: event.target.value as Audience["mode"], ids: [] } })}>
               <option value="all">Все пользователи бота</option><option value="subscribers">С привязанной подпиской</option><option value="selected">Выбранные пользователи</option></select></label>
             <details className="campaignHelp"><summary>Кто получит рассылку</summary><p>Только пользователи, которые запускали этого бота и не отключили рассылки. Заблокированные исключаются.</p></details>
@@ -153,11 +162,11 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
                   <label className="campaignCheck"><input type="checkbox" checked={question.multiple} onChange={event => questionPatch(index, { multiple: event.target.checked })}/>Можно выбрать несколько вариантов</label></>}
               </div></details>)}
               {editor.kind === "survey" && <button type="button" className="ghostButton" disabled={editor.questions.length >= 10} onClick={() => setEditor({ ...editor, questions: [...editor.questions, newQuestion()] })}><ChatIcon name="plus"/>Добавить вопрос</button>}
-              <p>Вопросы анкеты приходят по одному. Ответы сохраняются отдельно от переписки с AI.</p></>}
+              <p className="campaignFormatHint">Вопросы анкеты приходят по одному. Ответы сохраняются отдельно от переписки с AI.</p></>}
           </fieldset>
-          <footer className="campaignActions"><button type="submit" className="ghostButton" disabled={locked}>Сохранить черновик</button>
-            <button type="button" className="primaryButton" disabled={locked || !overview?.ready || !chosenCount} onClick={() => void perform(review)}>Предварительный просмотр</button>
-            <button type="button" className="ghostButton" disabled={busy} onClick={() => { setEditor(undefined); setBaseline(""); }}>{dirty ? "Отменить изменения" : "Закрыть редактор"}</button></footer>
+          <footer className="campaignEditorFooter"><div className="campaignSendSummary"><strong>{chosenCount} получателей</strong><span>Сначала проверка, затем отправка</span></div><div className="campaignActions"><button type="submit" className="ghostButton" disabled={locked}>Сохранить черновик</button>
+            <button type="button" className="primaryButton" disabled={locked || !overview?.ready || !chosenCount} onClick={event => { if (event?.currentTarget.closest('form')?.reportValidity() === false) return; void perform(review); }}>Предварительный просмотр</button>
+            <button type="button" className="ghostButton" disabled={busy} onClick={() => { setEditor(undefined); setBaseline(""); }}>{dirty ? "Отменить изменения" : "Закрыть редактор"}</button></div></footer>
         </form> : detail ? <article className="campaignDetail">
           <div className="campaignSectionHeading"><div><span className="campaignKind">{kindNames[detail.kind]}</span><h3>{detail.title}</h3><p>{stateNames[detail.state]}</p></div>
             <div className="campaignActions">{detail.state === "draft" && <button type="button" className="primaryButton" disabled={locked} onClick={() => begin(detail)}>Редактировать</button>}

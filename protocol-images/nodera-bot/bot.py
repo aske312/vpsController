@@ -76,7 +76,7 @@ def telegram_chunks(text):
         chunks.append(current + ''.join('</' + name + '>' for name, _ in reversed(stack)))
     return chunks
 
-PUBLIC_COMMANDS = [('start', 'Начать знакомство'), ('myprofile', 'Мой профиль Nodera'), ('setup', 'Заполнить профиль'), ('id', 'Мой Telegram ID'), ('notifications', 'Уведомления владельца')]
+PUBLIC_COMMANDS = [('start', 'Начать знакомство'), ('myprofile', 'Мой профиль Nodera'), ('setup', 'Заполнить профиль'), ('id', 'Мой Telegram ID'), ('notifications', 'Уведомления владельца'), ('support', 'Техподдержка и мои заявки')]
 MEMBER_COMMANDS = [('menu', 'Открыть меню'), ('help', 'Справка')] + PUBLIC_COMMANDS
 SUBSCRIPTION_COMMANDS = MEMBER_COMMANDS + [('subscription', 'Моя подписка'),
     ('devices', 'Устройства подписки'), ('connect', 'Как подключиться')]
@@ -650,6 +650,21 @@ def access_signature(access):
 async def scoped_reply(settings, sender, prompt, access):
     detail = access_details.get(); sections=detail.get('sections', {}); grants=set(detail.get('permissions', []))
     command=prompt.split()[0].split('@')[0].lower()
+    if command == '/support':
+        return await server_command(settings, sender['id'], prompt)
+    if detail.get('support_dialog') and command.startswith('/'):
+        await server_command(settings, sender['id'], '/support cancel'); command_view.set(None)
+    if detail.get('support_dialog') and not command.startswith('/'):
+        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
+            try:
+                response = await client.post('http://127.0.0.1:8000/api/assistant/bot-support',
+                    headers={'Authorization': 'Bearer ' + settings['control_token'], 'X-MCP-Actor': str(sender['id'])},
+                    json={'text': prompt, 'request_id': incoming_request.get() or secrets.token_hex(16)})
+            except httpx.TransportError: raise DeliveryPending() from None
+        if response.status_code >= 500: raise DeliveryPending()
+        if response.status_code != 200: return 'Не удалось сохранить заявку. Откройте /support и повторите.'
+        value = response.json(); command_view.set(value)
+        return value['text']
     if detail.get('telegram_dialog') and command in ('/menu','/_refresh_menu','/start','/help','/admin','/myprofile','/setup'):
         await server_command(settings,sender['id'],'/telegram cancel'); command_view.set(None)
     if detail.get('telegram_dialog') and not command.startswith('/'):
@@ -829,6 +844,7 @@ def inline_keyboard_content(answer, prompt, access, actions):
                 if row: rows.append(row)
         elif section=='admin' and sections.get('admin'): rows.append([button('Подписки','/admin list'),button('Создать','/admin create')] if 'subscriptions_create' in grants else [button('Подписки','/admin list')])
         elif not section:
+            rows.append([button('Техподдержка', '/support')])
             for key,label in [('subscription','Подписка'),('ai','ИИ-ассистент'),('telegram','Telegram API'),('server','Контроль VPS'),('admin','Админ')]:
                 if sections.get(key): rows.append([button(label, '/subscription' if key=='subscription' else '/telegram' if key=='telegram' else '/menu '+key)])
             if sections.get('subscription_setup'): rows.append([button('Оформить подписку','/subscription')])
@@ -977,6 +993,8 @@ async def campaign_update(settings, update):
     if payload is None:return False
     try:await identify(settings,sender)
     except ContactBlocked:return True
+    if payload['kind'] == 'reply' and (access_details.get() or {}).get('support_dialog'):
+        return False
     async with httpx.AsyncClient(timeout=15,trust_env=False) as client:
         try:
             response=await client.post('http://127.0.0.1:8000/api/assistant/bot-campaigns',
@@ -1063,7 +1081,7 @@ async def run_bot(settings):
         command = prompt.split()[0].split('@')[0].lower() if prompt else ''
         deterministic = cached_row.get('bot_interaction', not messages and not alert and command != '/ai' and (
             command.startswith('/') or profile_state.get() in ('name','birthdate') or
-            (access_details.get() or {}).get('admin_dialog') or (access_details.get() or {}).get('telegram_dialog') or
+            (access_details.get() or {}).get('admin_dialog') or (access_details.get() or {}).get('telegram_dialog') or (access_details.get() or {}).get('support_dialog') or
             re.fullmatch(r'1[A-Za-z0-9_=-]{100,4095}',prompt or '') or not access))
         # Persist routing before profile/admin state advances, including lost replies.
         if cached: inbox.amend(cached, bot_interaction=bool(deterministic))
@@ -1097,13 +1115,15 @@ async def run_bot(settings):
         elif session_message and not telegram_input:
             answer = 'Telegram API\nСообщение удалено. Сначала откройте настройку подключения, затем отправьте строку заново.'
             command_view.set({'buttons': [[{'text': 'Настроить подключение', 'command': '/telegram session'}]]})
-        elif command != '/telegram' and not messages and not alert and not (access_details.get() or {}).get('admin_dialog') and not (access_details.get() or {}).get('telegram_dialog') and (cached_row.get('profile_dialog') or profile_state.get() is not None and (
+        elif command not in ('/telegram', '/support') and not messages and not alert and not (access_details.get() or {}).get('support_dialog') and not (access_details.get() or {}).get('admin_dialog') and not (access_details.get() or {}).get('telegram_dialog') and (cached_row.get('profile_dialog') or profile_state.get() is not None and (
                 profile_state.get() in ('name', 'birthdate') or prompt.split(maxsplit=1)[0].split('@')[0].lower() in ('/start', '/myprofile', '/setup', '/skip', '/skipall'))):
             # Remember routing before sending: a lost final-profile reply must
             # reconcile the same receipt even when the questionnaire is now done.
             if cached: inbox.amend(cached, profile_dialog=True)
             answer = await profile_reply(settings, actor, prompt)
             if answer is None: answer = await reply(settings, sender, prompt, access)
+        elif messages and (access_details.get() or {}).get('support_dialog'):
+            answer = 'Для заявки пришлите текстовое описание одним сообщением. Вложения пока не принимаются. Отмена — /support cancel.'
         elif alert:
             if access is not True or access_details.get() is not None and 'chat' not in access_details.get().get('permissions',[]):
                 answer = 'Разбор алерта доступен владельцу с доступом к ИИ.'
@@ -1274,7 +1294,7 @@ async def run_bot(settings):
                             media_groups[album_key][0].append(message)
                             inbox.amend(media_groups[album_key][1], messages=media_groups[album_key][0])
                         continue
-                    is_command = not messages and prompt.startswith('/') and prompt.split()[0].split('@')[0].lower() not in ('/ai', '/start', '/setup', '/myprofile', '/skip', '/skipall', '/menu', '/admin', '/telegram')
+                    is_command = not messages and prompt.startswith('/') and prompt.split()[0].split('@')[0].lower() not in ('/ai', '/start', '/setup', '/myprofile', '/skip', '/skipall', '/menu', '/admin', '/telegram', '/support')
                     # Explicit commands remain responsive while this user's AI
                     # dialog waits; commands themselves keep their own ordering.
                     stream = (actor, 'command') if is_command else actor
