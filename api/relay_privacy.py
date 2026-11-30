@@ -178,7 +178,7 @@ def protect_node(node, profile, destination):
 def protect_subscription(control, text, selections):
     """Wrap only explicitly selected Relay nodes; helpers never enter user groups."""
     import yaml
-    from relay_private_transport import active
+    from relay_private_transport import active, RelayNotVerified
     from relay_connections import host_id
     from relay_cdn import after
     if not any(host_id(connection.get('settings', {})) for connection in selections.values()): return text
@@ -201,8 +201,14 @@ def protect_subscription(control, text, selections):
         if not profile: continue
         if after(connection.get('settings', {})):
             raise ValueError('Защищённый Relay требует клиентский вход на Relay перед CDN')
-        if not route: raise ValueError('Не найден защищённый маршрут подключения')
+        if not route:
+            raise RelayNotVerified('Не найден защищённый маршрут подключения. Проверьте настройки защищённого Relay.')
         destination = {'ip': route['target_ip'], 'port': route['target_port'], 'network': network}
+        if destination not in profile['targets'] or (
+                node['type'] == 'ss' and node.get('udp')
+                and {**destination, 'network': 'udp'} not in profile['targets']):
+            raise RelayNotVerified('Маршрут подключения не включён в политику защищённого Relay. '
+                                   'Настройте защищённый транспорт с актуальными маршрутами.')
         config['proxies'][index] = protect_node(node, profile, destination)
         helper = mihomo_transport(profile);helpers[helper['name']] = helper
     if not helpers: return text
