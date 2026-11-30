@@ -26,6 +26,7 @@ function LogSwitch({ label, checked, disabled, onChange }: { label: string; chec
 export function ObservabilityPanel({ request, busy, services = [] }: { request: ReturnType<typeof createApiClient>; busy: boolean; services?: { id: string; name: string }[] }) {
   const [data, setData] = useState<Evidence>();
   const [draft, setDraft] = useState<Policy>();
+  const [savedPolicy, setSavedPolicy] = useState<Policy>();
   const [connections, setConnections] = useState<Connections>();
   const [loadError, setLoadError] = useState("");
   const notify = useNotifier("observability", "Диагностика служб");
@@ -55,6 +56,7 @@ export function ObservabilityPanel({ request, busy, services = [] }: { request: 
       setEventsShown(true);
       if (eventConsole.current) eventConsole.current.open = true;
       setDraft(previous => previous ?? result.settings);
+      setSavedPolicy(previous => !previous || result.settings.revision >= previous.revision ? result.settings : previous);
     } catch (cause) {
       if (current === generation.current) notify.error(cause instanceof Error ? cause.message : "Журнал недоступен");
     } finally { if (current === generation.current) setWorking(false); }
@@ -62,7 +64,7 @@ export function ObservabilityPanel({ request, busy, services = [] }: { request: 
   // Apply filters explicitly, so typing an ID does not send partial searches.
   useEffect(() => {
     let current = true;
-    void request<Policy>("/observability/settings").then(value => { if (current) { setDraft(previous => previous ?? value); setLoadError(""); } })
+    void request<Policy>("/observability/settings").then(value => { if (current) { setDraft(previous => previous ?? value); setSavedPolicy(previous => !previous || value.revision >= previous.revision ? value : previous); setLoadError(""); } })
       .catch(cause => { if (current) setLoadError(cause instanceof Error ? cause.message : "Настройки недоступны"); });
     const counter = generation;
     return () => { current = false; counter.current++; };
@@ -73,6 +75,7 @@ export function ObservabilityPanel({ request, busy, services = [] }: { request: 
     try {
       const policy = await request<Policy>("/observability/settings", { method: "PUT", body: JSON.stringify(draft) });
       setDraft(policy);
+      setSavedPolicy(policy);
       setLoadError("");
       notify.success("Настройки диагностики сохранены.");
       setData(previous => previous ? { ...previous, settings: policy } : previous);
@@ -140,7 +143,7 @@ export function ObservabilityPanel({ request, busy, services = [] }: { request: 
           <label className="opsField">Лимит событий<input type="number" min={100} max={100000} required value={draft.max_events} disabled={blocked} onChange={event => setDraft({ ...draft, max_events: Number(event.target.value) })} /></label>
         </div>
         <p>Сокращение срока или лимита удаляет старые события. При сохранении только ошибок успешные выдачи в статистике не учитываются.</p>
-        <div className="servicesLogActions"><button className="servicePrimary" disabled={blocked}>Сохранить сбор событий</button><button type="button" className="ghostButton" disabled={blocked || !data} onClick={() => setDraft(data?.settings)}>Отменить правки</button></div>
+        <div className="servicesLogActions"><button className="servicePrimary" disabled={blocked}>Сохранить сбор событий</button><button type="button" className="ghostButton" disabled={blocked || !savedPolicy} onClick={() => setDraft(savedPolicy)}>Отменить правки</button></div>
       </form></section>}
     </div>
   </article>;
