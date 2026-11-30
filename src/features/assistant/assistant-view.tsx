@@ -24,6 +24,7 @@ import { ProviderMonitor, initialProviderConnection, providerStatusText, type Pr
 import { queueProviderCatalog } from "./provider-details";
 import { NoderaSettings, SettingsDialog, panels, type Panel } from "./nodera-settings";
 import { TelegramCampaigns } from "./telegram-campaigns";
+import { SupportTickets } from "./support-tickets";
 
 type Client = ReturnType<typeof createApiClient>;
 type Props = {
@@ -689,7 +690,7 @@ export function AssistantView({ active, onOpenChat, request, refreshKey, busy, o
         </select></label>}
     </SettingsDialog>}
     {panel !== "chat" && <>
-      <section className={`mcpHero noderaHero ${panel !== "settings" ? "isTelegram" : ""} ${panel === "campaigns" ? "isCampaigns" : ""}`}>
+      <section className={`mcpHero noderaHero ${panel !== "settings" ? "isTelegram" : ""} ${panel === "campaigns" || panel === "support" ? "isCampaigns" : ""}`}>
         <div className="noderaHeroContent">
           <div className="mcpIdentity">
             <ProtocolIcon protocol={panel !== "settings" ? "nodera-bot" : "nodera"}/>
@@ -721,11 +722,12 @@ export function AssistantView({ active, onOpenChat, request, refreshKey, busy, o
         </div>
       </section>
       {active && conflict && <NotificationNotice id="nodera:conflict" title="Настройки Nodera" message="Настройки изменились на сервере. Отмените правки и повторите." action={{ label: "Отменить правки", disabled: settingsBlocked, run: discardSettings }} />}
-      {panel !== "campaigns" && <NoderaSettings apiConnection={apiConnection} panel={panel} request={request} status={status} draft={draft} patch={patch}
+      {panel !== "campaigns" && panel !== "support" && <NoderaSettings apiConnection={apiConnection} panel={panel} request={request} status={status} draft={draft} patch={patch}
         blocked={editingBlocked} dirty={dirty} refreshKey={refreshKey} actor={actor} actorSelect={actorSelect} checks={checks} check={check}
         working={working}/>}
     </>}
     <TelegramCampaigns request={request} active={active && panel === "campaigns"} blocked={editingBlocked || dirty}
       onDirtyChange={setCampaignDirty} onUpdate={updateAgent}/>
+    <SupportTickets request={request} active={active && panel === "support"} blocked={editingBlocked || dirty} onUpdate={updateAgent}/>
   </div>;
 }

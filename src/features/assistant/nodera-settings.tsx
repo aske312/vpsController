@@ -14,6 +14,7 @@ export const panels = [
   { id: "settings", label: "Настройки AI", icon: "gear" },
   { id: "users", label: "Доступ", icon: "users" },
   { id: "campaigns", label: "Рассылки", icon: "telegram" },
+  { id: "support", label: "Заявки", icon: "chat" },
 ] as const;
 export type Panel = typeof panels[number]["id"];
 type AccountDraft = Draft["accounts"][number];
@@ -22,7 +23,7 @@ type ProviderCheck = ProviderObservation & { text: string; failed?: boolean; che
 type BotContact = { telegram_id: number; username: string; name: string; seen_at: number; profile_name?: string; blocked?: boolean; last_name?: string; language_code?: string; is_premium?: boolean | null; bio?: string; birthdate?: { day: number; month: number; year?: number | null } | null };
 type Props = {
   apiConnection?: ProviderConnection;
-  panel: Exclude<Panel, "chat" | "campaigns">;
+  panel: Exclude<Panel, "chat" | "campaigns" | "support">;
   request: ReturnType<typeof createApiClient>;
   status: McpStatus;
   draft: Draft;
