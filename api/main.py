@@ -2762,6 +2762,15 @@ def prepare_client_relay_probe(plan):
     route = control.cdn_route(plan.relay_host_id, plan.relay_target_domain)
     host = control.host(control.read(), plan.relay_host_id)
     address, port = control.cdn_endpoint(plan.relay_host_id, plan.relay_target_domain, address=plan.relay_client_address or None)
+    if route.get('auth'):
+        exported = relay_media.mihomo_plan(sys.modules[__name__], route, host, plan.consumer_id,
+                                          select_client=lambda node: network_probe.matches_mihomo_export(plan, node))
+        if (exported.address, exported.port) != (address, port):
+            raise network_probe.ProbeUnavailable('Экспорт использует другой вход Relay')
+        material = [plan.fingerprint, route['id'], route['auth'], address, port, host['certificate_sha256']]
+        fingerprint = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+        return replace(plan, address=address, port=port, client=exported.client, engine='mihomo',
+                       fingerprint=fingerprint, relay_route_id=route['id'])
     client = copy.deepcopy(plan.client)
     client['settings']['servers' if client['protocol'] == 'trojan' else 'vnext'][0].update(address=address, port=port)
     material = [plan.fingerprint, {key: route[key] for key in ('id', 'cdn_domain', *relay_manager.CONFIG_KEYS)}, address, host['certificate_sha256']]
@@ -2794,6 +2803,8 @@ def prepare_network_probe(binding: dict, consumer_id: str | None = None):
 
 
 def execute_network_probe(plan):
+    if plan.engine == "mihomo":
+        return network_probe.execute_direct_vless(plan, str(DATA_DIR / 'mihomo' / 'bin' / 'mihomo'), PUBLIC_IPV4 or PUBLIC_IP)
     if plan.engine == "singbox":
         binary = next((path for path in (Path("/usr/local/bin/sing-box"), TUIC_BIN) if path.is_file()), TUIC_BIN)
         return network_probe.execute_quic(plan, str(binary), PUBLIC_IPV4 or PUBLIC_IP)
@@ -2830,7 +2841,7 @@ def network_endpoint_check(kind: str, domain: str, *, include_saved: bool = True
                           selectable=bool(probe["resolved"]))
         proof = saved.get("proof") or {}
         paths = network_probe_sources(proof.get("producer", "direct_vless"), kind, proof.get("consumer_id", "")) if proof else direct_probe_sources()
-        if network_routes.binding_ready(binding) and network_probe.evidence_current(saved, paths, binding=binding, key_root=NETWORK_ENDPOINTS_FILE.parent):
+        if network_routes.binding_ready(binding) and network_probe.evidence_current(saved, paths, binding=binding, key_root=NETWORK_ENDPOINTS_FILE.parent, prepare_plan=prepare_client_relay_probe):
             result.update(status="ready", ready=True,
                           verification="end_to_end",
                           message=saved.get("reason") or "Маршрут проверен до целевого listener")

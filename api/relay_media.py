@@ -22,7 +22,7 @@ MEDIA_SIZE = 4372373
 MEDIA_SHA256 = 'b670602fa00934ca27c4351bb0efe7ea7a07fae57284e44226025eeed7c51254'
 
 
-def mihomo_plan(api, route, host, consumer_id, *, allow_disposable=False):
+def mihomo_plan(api, route, host, consumer_id, *, allow_disposable=False, select_client=None):
     """Use the actual device export; never synthesize weaker TLS or a direct hop."""
     parts = consumer_id.split(':')
     if len(parts) != 3 or parts[0] != 'mihomo':
@@ -53,8 +53,13 @@ def mihomo_plan(api, route, host, consumer_id, *, allow_disposable=False):
         raise ProbeUnavailable('Экспорт неоднозначен или профиль изменился')
     helpers = [node for node in nodes if str(node.get('name', '')).startswith('__312_transport_tcp_')]
     clients = [node for node in nodes if node not in helpers]
-    if len(clients) != len(own): raise ProbeUnavailable('Экспорт неоднозначен или профиль изменился')
-    node = copy.deepcopy(clients[next(index for index, item in enumerate(own) if item['id'] == connection['id'])])
+    if select_client is None:
+        if len(clients) != len(own): raise ProbeUnavailable('Экспорт неоднозначен или профиль изменился')
+        node = copy.deepcopy(clients[next(index for index, item in enumerate(own) if item['id'] == connection['id'])])
+    else:
+        selected = [node for node in clients if select_client(node)]
+        if len(selected) != 1: raise ProbeUnavailable('Экспорт не содержит однозначного клиента проверяемого маршрута')
+        node = copy.deepcopy(selected[0])
     transport = 'udp' if node.get('type') in ('tuic', 'hysteria2', 'wireguard') else 'tcp'
     allowed = api.relay_control().addresses(host)
     endpoints = set(allowed['ipv4'] + allowed['ipv6'] + allowed['domains'] + [host.get('client_address', '')])

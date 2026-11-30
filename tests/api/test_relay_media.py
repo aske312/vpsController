@@ -34,6 +34,16 @@ class RelayMediaTests(unittest.TestCase):
                 config = relay_media.client_config(plan,32123)
                 self.assertEqual(config['proxies'][1],helper)
                 self.assertNotIn('__relay_helpers',config['proxies'][0])
+                # One saved connection may export several routes. Select by its
+                # verified live credential/transport rather than positional order.
+                other = {**node, 'name': 'Other', 'uuid': 'another'}
+                read.return_value = json.dumps({'proxies':[other,node,helper]}).encode()
+                select = lambda candidate: candidate.get('uuid') == 'fixture'
+                selected = relay_media.mihomo_plan(context,route,host,'mihomo:profile:connection',select_client=select)
+                self.assertEqual(selected.client['uuid'], 'fixture')
+                read.return_value = json.dumps({'proxies':[node,node,helper]}).encode()
+                with self.assertRaises(ProbeUnavailable):
+                    relay_media.mihomo_plan(context,route,host,'mihomo:profile:connection',select_client=select)
                 for changed in ({'tls':False},{'skip-cert-verify':True},{'fingerprint':'f'*64},{'server':'8.8.8.8'},{'port':20002}):
                     read.return_value = json.dumps({'proxies':[node,{**helper,**changed}]}).encode()
                     with self.assertRaises(ProbeUnavailable): relay_media.mihomo_plan(context,route,host,'mihomo:profile:connection')

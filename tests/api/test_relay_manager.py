@@ -150,6 +150,10 @@ class RelayManagementTests(unittest.TestCase):
         from dataclasses import replace
         with patch.object(relay_cdn,'resolve',return_value='104.16.1.2'):
             self.control.ensure_cdn(self.host_id,'cdn.example','d'*32)
+        # Existing unauthenticated agents retain the native Xray probe.
+        legacy = self.control.read()
+        legacy['routes'][0].pop('auth', None)
+        self.control.write(legacy)
         plan = ProbePlan('cdn',1,'mihomo:profile:phone','cdn.example',443,'cdn',10087,'ws','original',
                          {'protocol':'trojan','settings':{'servers':[{'address':'cdn.example','port':443,'password':'secret'}]},
                           'streamSettings':{'network':'ws','tlsSettings':{'serverName':'cdn.example'},'wsSettings':{'path':'/private','headers':{'Host':'cdn.example'}}}},

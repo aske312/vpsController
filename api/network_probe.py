@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import socket
+import struct
 import subprocess
 import tempfile
 import threading
@@ -89,7 +90,7 @@ def plan_from_sources(binding: dict, proof: dict, paths: dict[str, Path]) -> Pro
         proof["server_name"], json.loads(paths["users"].read_text(encoding="utf-8")) if protocol == "hysteria2" else None)
 
 
-def evidence_current(check: dict, paths: dict[str, Path], *, binding: dict | None = None, key_root: Path | None = None) -> bool:
+def evidence_current(check: dict, paths: dict[str, Path], *, binding: dict | None = None, key_root: Path | None = None, prepare_plan=None) -> bool:
     proof = check.get("proof")
     if not proof:
         return True  # Older evidence is still subject to the shared revision gate.
@@ -99,6 +100,10 @@ def evidence_current(check: dict, paths: dict[str, Path], *, binding: dict | Non
                 return False
             before = source_revision(paths)
             plan = plan_from_sources(binding, proof, paths)
+            if plan.relay_target_domain:
+                if prepare_plan is None:
+                    return False
+                plan = prepare_plan(plan)
             return (proof.get("method") == f"{plan.producer}_nonce_v1"
                     and before == source_revision(paths)
                     and hmac.compare_digest(proof["plan_seal"], plan_seal(plan, evidence_key(key_root))))
@@ -111,6 +116,38 @@ def evidence_current(check: dict, paths: dict[str, Path], *, binding: dict | Non
 def same_plan(before: ProbePlan, after: ProbePlan) -> bool:
     # Credentials are compared only in memory, never hashed or persisted.
     return before.fingerprint == after.fingerprint and before.client == after.client and before.server_behavior == after.server_behavior
+
+
+def matches_mihomo_export(plan: ProbePlan, node: dict) -> bool:
+    """Identify the live CDN credential and transport, independent of export order."""
+    client = plan.client
+    protocol = client['protocol']
+    stream = client['streamSettings']
+    tls = stream.get('tlsSettings', {})
+    if (node.get('type') != protocol or node.get('tls') is not True
+            or node.get('skip-cert-verify', False) is not False
+            or node.get('servername', node.get('sni')) != tls.get('serverName')):
+        return False
+    settings = client['settings']
+    if protocol == 'trojan':
+        if node.get('password') != settings['servers'][0]['password']: return False
+    elif protocol in {'vless', 'vmess'}:
+        if node.get('uuid') != settings['vnext'][0]['users'][0]['id']: return False
+    else:
+        return False
+    network = stream.get('network')
+    if network in {'ws', 'websocket', 'httpupgrade'}:
+        opts = node.get('ws-opts', {})
+        expected = stream.get('httpupgradeSettings' if network == 'httpupgrade' else 'wsSettings', {})
+        return (node.get('network') == 'ws' and opts.get('v2ray-http-upgrade', False) == (network == 'httpupgrade')
+                and opts.get('path', '/') == expected.get('path', '/'))
+    if network == 'xhttp':
+        opts, expected = node.get('xhttp-opts', {}), stream.get('xhttpSettings', {})
+        return node.get('network') == 'xhttp' and opts.get('path', '/') == expected.get('path', '/')
+    if network == 'grpc':
+        return (node.get('network') == 'grpc'
+                and node.get('grpc-opts', {}).get('grpc-service-name', '') == stream.get('grpcSettings', {}).get('serviceName', ''))
+    return False
 
 
 def _receive(connection: socket.socket, size: int) -> bytes:
@@ -189,8 +226,27 @@ class OriginWitness:
         self.thread.join(timeout=1.2)
 
 
+def _socks_connect(client: socket.socket, address: str, port: int):
+    """Connect the isolated client's SOCKS listener to the numeric origin witness."""
+    client.sendall(b'\x05\x01\x00')
+    if _receive(client, 2) != b'\x05\x00':
+        raise OSError('Probe SOCKS authentication failed')
+    client.sendall(b'\x05\x01\x00\x01' + socket.inet_aton(address) + struct.pack('!H', port))
+    reply = _receive(client, 4)
+    if len(reply) != 4 or reply[:3] != b'\x05\x00\x00' or reply[3] not in (1, 3, 4):
+        raise OSError('Probe SOCKS connection failed')
+    size = {1: 4, 4: 16}.get(reply[3])
+    if size is None:
+        length = _receive(client, 1)
+        if not length:
+            raise OSError('Incomplete probe SOCKS reply')
+        size = length[0]
+    if len(_receive(client, size + 2)) != size + 2:
+        raise OSError('Incomplete probe SOCKS reply')
+
+
 def execute_direct_vless(plan: ProbePlan, binary: str, origin_address: str, *, timeout: float = 12) -> dict:
-    """A separate client, one VLESS outbound, a nonce round-trip to this origin.
+    """A separate client, one selected chain, a nonce round-trip to this origin.
 
     Never changes a service, listener, credential or routing configuration. No
     direct fallback exists. Success also needs a witnessed request at this VPS.
@@ -212,17 +268,24 @@ def execute_direct_vless(plan: ProbePlan, binary: str, origin_address: str, *, t
                       "outbounds": [outbound],
                       "routing": {"rules": [{"type": "field", "inboundTag": ["probe-input"],
                                                "outboundTag": "probe-route"}]}}
+            if plan.engine == 'mihomo':
+                from relay_test_runner import client_config
+                config = client_config(plan, port)
             with tempfile.TemporaryDirectory(prefix="vps-network-probe-") as directory:
                 path = Path(directory) / "config.json"
                 path.write_text(json.dumps(config), encoding="utf-8")
                 os.chmod(path, 0o600)
                 try:
-                    process = subprocess.Popen([binary, "run", "-config", str(path)],
+                    command = ([binary, '-f', str(path), '-d', directory] if plan.engine == 'mihomo'
+                               else [binary, "run", "-config", str(path)])
+                    process = subprocess.Popen(command,
                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     while time.monotonic() < deadline and process.poll() is None:
                         try:
                             with socket.create_connection(("127.0.0.1", port), timeout=min(0.2, max(0.01, deadline - time.monotonic()))) as client:
                                 client.settimeout(max(0.01, deadline - time.monotonic()))
+                                if plan.engine == 'mihomo':
+                                    _socks_connect(client, witness.address, witness.port)
                                 client.sendall(witness.challenge)
                                 response = _receive(client, 32)
                             if secrets.compare_digest(response, witness.response) and witness.seen.is_set():
@@ -274,9 +337,12 @@ class ProbePlan:
                 "fingerprint": self.fingerprint, "producer": self.producer}
 
     def evidence(self, key: bytes) -> dict:
-        tls = self.client.get("tls", {})
+        tls = self.client.get("tls", {}) if self.engine == 'singbox' else {}
+        protocol = (self.client.get('type', 'vless') if self.engine == 'mihomo'
+                    else self.client.get('protocol', 'vless') if self.engine == 'xray'
+                    else self.producer.removeprefix('direct_'))
         return {"producer": self.producer, "consumer_id": self.consumer_id,
-                "protocol": self.client.get('protocol', 'vless') if self.engine == "xray" else self.producer.removeprefix("direct_"),
+                "protocol": protocol,
                 "transport": self.transport, "vantage_point": "server", "plan_seal": plan_seal(self, key),
                 **({"server_name": tls["server_name"]} if tls.get("server_name") else {})}
 

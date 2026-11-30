@@ -12,6 +12,61 @@ import network_routes
 
 
 class ProbeProducerTests(unittest.TestCase):
+    def test_export_match_requires_exact_credential_tls_identity_and_transport(self):
+        plan = self.prepare()
+        node = {'type': 'vless', 'uuid': 'private-uuid', 'tls': True, 'servername': 'edge.example',
+                'network': 'ws', 'ws-opts': {'path': '/live'}}
+        self.assertTrue(probe.matches_mihomo_export(plan, node))
+        for change in ({'uuid': 'another'}, {'servername': 'another.example'}, {'skip-cert-verify': True},
+                       {'tls': False}, {'network': 'grpc'}, {'ws-opts': {'path': '/other'}},
+                       {'ws-opts': {'path': '/live', 'v2ray-http-upgrade': True}}):
+            with self.subTest(change=change):
+                self.assertFalse(probe.matches_mihomo_export(plan, {**node, **change}))
+
+    def test_nonce_socks_handshake_rejects_refusal_and_truncated_reply(self):
+        for replies in ([b'\x05\xff'], [b'\x05\x00', b'\x05\x01\x00\x01'],
+                        [b'\x05\x00', b'\x05\x00\x00\x01', b'']):
+            with self.subTest(replies=replies):
+                client = Mock()
+                client.recv.side_effect = replies
+                with self.assertRaises(OSError): probe._socks_connect(client, '127.0.0.1', 1234)
+
+    def test_authenticated_first_hop_uses_exported_carrier_and_seals_its_credentials(self):
+        from dataclasses import replace
+        settings = self.profiles[0]['connections'][0]['settings']
+        settings.update(relay_cdn=True, relay_host_id='b'*32, relay_cdn_mode='before_cdn')
+        plan = self.prepare()
+        host = {'id': 'b'*32, 'certificate_sha256': 'a'*64}
+        route = {'id': 'relay-route', 'auth': {'type': 'tls-connect', 'credential_id': 'opaque'}}
+        control = Mock()
+        control.cdn_route.return_value = route
+        control.host.return_value = host
+        control.cdn_endpoint.return_value = ('relay.example', 20002)
+        node = {'type': 'vless', 'server': '104.16.1.2', 'port': 443, 'uuid': 'private-uuid',
+                'servername': 'edge.example', 'tls': True, 'skip-cert-verify': False,
+                'dialer-proxy': 'carrier', '__relay_helpers': [{'name': 'carrier', 'password': 'private-carrier'}]}
+        exported = replace(plan, client=node, address='relay.example', port=20002, engine='mihomo')
+        with patch.object(api, 'relay_control', return_value=control), patch.object(api.relay_media, 'mihomo_plan', return_value=exported) as export:
+            actual = api.prepare_client_relay_probe(plan)
+            self.assertEqual(export.call_args.args, (api, route, host, plan.consumer_id))
+            self.assertEqual(actual.engine, 'mihomo')
+            self.assertEqual(actual.client, node)
+            self.assertEqual(actual.producer, plan.producer)
+            self.assertNotEqual(actual.fingerprint, plan.fingerprint)
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                key = probe.evidence_key(root, create=True)
+                check = {'proof': {'method': 'mihomo_vless_nonce_v1', **actual.evidence(key)}}
+                with patch.object(probe, 'plan_from_sources', return_value=plan):
+                    self.assertFalse(probe.evidence_current(check, {}, binding=self.binding, key_root=root))
+                    self.assertTrue(probe.evidence_current(check, {}, binding=self.binding, key_root=root, prepare_plan=api.prepare_client_relay_probe))
+                    exported.client['__relay_helpers'][0]['password'] = 'rotated-carrier'
+                    self.assertFalse(probe.evidence_current(check, {}, binding=self.binding, key_root=root, prepare_plan=api.prepare_client_relay_probe))
+                self.assertNotIn('private-carrier', json.dumps(check))
+            control.cdn_endpoint.return_value = ('other-relay.example', 20002)
+            with self.assertRaises(probe.ProbeUnavailable):
+                api.prepare_client_relay_probe(plan)
+
     def test_first_hop_cdn_probe_requires_cf_gateway_without_relay_source_acl(self):
         settings = self.profiles[0]['connections'][0]['settings']
         settings.update(relay_cdn=True, relay_host_id='b'*32, relay_cdn_mode='before_cdn', relay_address='relay.example')
