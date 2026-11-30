@@ -15,6 +15,7 @@ from tests.api.support import api, load_module
 import assistant_contacts as contacts
 import assistant_control as control
 import assistant_support as support
+import assistant_bot_history as history
 
 bot = load_module('support_test_bot', 'protocol-images/nodera-bot/bot.py')
 
@@ -66,6 +67,15 @@ class SupportTests(unittest.TestCase):
         self.dialog('/support cancel')
         self.dialog(second)
         self.assertEqual(support.overview(self.env)['total'], 0)
+
+    def test_draft_and_preview_are_excluded_from_ai_history(self):
+        self.dialog('/support new')
+        self.dialog('Личное описание проблемы')
+        with patch.object(history, 'enabled', return_value=True):
+            for role in ('user', 'assistant'):
+                message = history.Message(message_id=100, role=role, text='Личное описание проблемы', date=1)
+                self.assertEqual(history.append(self.env, self.settings, '22', message), {'stored': False})
+        self.assertFalse(history.path(self.env, self.settings, '22').exists())
 
     def test_actor_and_bot_scope_token_rotation_and_revision_conflict(self):
         ticket = self.submit()

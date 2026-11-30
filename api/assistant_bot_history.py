@@ -74,6 +74,10 @@ def cutoff(api, settings, actor):
 
 def append(api, settings, actor, message):
     if not enabled(settings, actor): return {'stored': False}
+    # Support drafts and their preview replies belong to the ticket workflow,
+    # never to the recent Telegram history later supplied to an AI model.
+    import assistant_support
+    if assistant_support.active_draft(api, settings, actor): return {'stored': False}
     from assistant_diagnostics import sanitize
     row = message.model_dump()
     text = sanitize(api, row['text'], max_chars=8000, max_string=8000)
