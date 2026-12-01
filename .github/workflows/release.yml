@@ -25,6 +25,11 @@ jobs:
           cache-dependency-path: tests/requirements.txt
       - run: pip install -r tests/requirements.txt
       - run: python -m unittest discover -s tests/api -t . -p 'test_*.py'
+      - name: Verify API with production dependencies only
+        run: |
+          python -m venv /tmp/vps-control-api-runtime
+          /tmp/vps-control-api-runtime/bin/pip install -r api/requirements.txt
+          /tmp/vps-control-api-runtime/bin/python tests/api_runtime_smoke.py
       - name: Verify optional AI-agent MCP transports
         run: |
           python -m venv /tmp/nodera-runtime

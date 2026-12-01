@@ -55,6 +55,10 @@ import assistant_contacts
 import assistant_campaigns
 import assistant_campaign_schedule
 import assistant_support
+import assistant_support_delivery
+import assistant_campaign_delivery
+import assistant_access_notifications
+import telegram_alerts
 import assistant_commands
 import assistant_chat_commands
 import assistant_bot_history
@@ -151,13 +155,9 @@ async def lifespan(_: FastAPI):
         metrics_monitor = MetricsMonitor(metrics_history_store, collect_system_resources)
         metrics_monitor.start()
         component_health_task = asyncio.create_task(component_checks.monitor(sys.modules[__name__]))
-        import telegram_alerts
         owner_alert_task = asyncio.create_task(telegram_alerts.monitor(sys.modules[__name__]))
-        import assistant_access_notifications
         access_notice_task = asyncio.create_task(assistant_access_notifications.monitor(sys.modules[__name__]))
-        import assistant_campaign_delivery
         campaign_task = asyncio.create_task(assistant_campaign_delivery.monitor(sys.modules[__name__]))
-        import assistant_support_delivery
         support_task = asyncio.create_task(assistant_support_delivery.monitor(sys.modules[__name__]))
         chat_queue_task = asyncio.create_task(assistant_jobs.monitor(sys.modules[__name__]))
     try:
