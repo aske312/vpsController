@@ -184,6 +184,45 @@ class PrivateOperationsTests(unittest.TestCase):
             relay_privacy.protect_subscription(self.control, yaml.safe_dump({'proxies': [node]}),
                                                 {'TLS': {'settings': {'relay_host_id': self.host}}})
 
+    def test_partial_refresh_omits_unknown_route_and_keeps_other_nodes_without_raw_fallback(self):
+        private.save(self.control,self.host,{'state':'unknown','generation':'a'*32})
+        blocked={'name':'Moscow TUIC','type':'tuic','server':AGENT,'port':20005,'uuid':'inner-user','password':'inner-secret'}
+        healthy={'name':'Germany','type':'tuic','server':'192.0.2.5','port':443,'uuid':'healthy-user','password':'healthy-secret'}
+        config={'proxies':[blocked,healthy], 'proxy-groups':[
+            {'name':'VPN','type':'fallback','proxies':['Moscow TUIC','Germany'],'url':'https://example.com','interval':30},
+            {'name':'Only Moscow','type':'fallback','proxies':['Moscow TUIC'],'url':'https://example.com','interval':30}],
+            'rules':['DOMAIN,example.org,Only Moscow','MATCH,VPN']}
+        selections={'Moscow TUIC':{'settings':{'relay_host_id':self.host}}}
+        unavailable=set()
+        result=yaml.safe_load(relay_privacy.protect_subscription(self.control,yaml.safe_dump(config),selections,unavailable=unavailable))
+        self.assertEqual(result['proxies'],[healthy])
+        self.assertEqual(result['proxy-groups'][0]['proxies'],['Germany'])
+        self.assertEqual(result['proxy-groups'][1],{'name':'Only Moscow','type':'select','proxies':['REJECT']})
+        self.assertEqual(result['rules'],config['rules'])
+        self.assertEqual(unavailable,{'Moscow TUIC'})
+        self.assertEqual(config['proxies'][0],blocked)
+        self.assertEqual(private.record(self.control,self.host)['state'],'unknown')
+        self.assertFalse(self.agent.calls)
+        with self.assertRaises(private.RelayNotVerified):relay_privacy.protect_subscription(self.control,yaml.safe_dump(config),selections)
+
+    def test_partial_refresh_prunes_dependent_dialers_and_does_not_weaken_empty_groups(self):
+        config={'proxies':[{'name':'carrier'},{'name':'snell','dialer-proxy':'carrier'},{'name':'nested','dialer-proxy':'snell'},{'name':'healthy'}],
+                'proxy-groups':[{'name':'VPN','type':'fallback','proxies':['nested','healthy']},{'name':'Private','type':'url-test','proxies':['snell']} ]}
+        self.assertEqual(relay_privacy.omit_unavailable_nodes(config,{'carrier'}),{'carrier','snell','nested'})
+        self.assertEqual(config['proxies'],[{'name':'healthy'}])
+        self.assertEqual(config['proxy-groups'][1],{'name':'Private','type':'select','proxies':['REJECT']})
+
+    def test_partial_refresh_omits_stale_policy_but_recovers_when_policy_is_verified(self):
+        self.enable()
+        node={'name':'TLS','type':'trojan','server':AGENT,'port':20999,'password':'inner-secret'}
+        text=yaml.safe_dump({'proxies':[node],'proxy-groups':[{'name':'VPN','type':'select','proxies':['TLS']}]})
+        selections={'TLS':{'settings':{'relay_host_id':self.host}}};unavailable=set()
+        result=yaml.safe_load(relay_privacy.protect_subscription(self.control,text,selections,unavailable=unavailable))
+        self.assertEqual(result['proxies'],[]);self.assertEqual(unavailable,{'TLS'})
+        node['port']=20005;unavailable=set()
+        restored=yaml.safe_load(relay_privacy.protect_subscription(self.control,yaml.safe_dump({'proxies':[node]}),selections,unavailable=unavailable))
+        self.assertEqual(len(restored['proxies']),2);self.assertEqual(unavailable,set())
+
     def test_shadowsocks_udp_requires_both_destinations_in_protected_policy(self):
         self.enable()
         route = self.control.read()['routes'][0]
@@ -211,6 +250,9 @@ class PrivateOperationsTests(unittest.TestCase):
         selections = {'TLS': {'settings': {'relay_host_id': self.host}}}
         config = {'proxies': [node], 'proxy-groups': [{'name': 'VPN', 'type': 'select', 'proxies': ['TLS']}]}
         text = relay_privacy.protect_subscription(self.control, yaml.safe_dump(config), selections)
+        unavailable=set()
+        self.assertEqual(relay_privacy.protect_subscription(self.control,yaml.safe_dump(config),selections,unavailable=unavailable),text)
+        self.assertEqual(unavailable,set())
         result = yaml.safe_load(relay_ingress.protect_subscription(self.control, text, selections))
         inner, helper = result['proxies']
         self.assertEqual(inner['dialer-proxy'], helper['name'])

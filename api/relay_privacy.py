@@ -175,7 +175,23 @@ def protect_node(node, profile, destination):
     return result
 
 
-def protect_subscription(control, text, selections):
+def omit_unavailable_nodes(config, blocked):
+    """Remove failed sockets and their dialers without introducing DIRECT fallback."""
+    blocked=set(blocked)
+    while True:
+        dependent={node['name'] for node in config.get('proxies', []) if node.get('dialer-proxy') in blocked}
+        if dependent<=blocked:break
+        blocked.update(dependent)
+    config['proxies']=[node for node in config.get('proxies', []) if node['name'] not in blocked]
+    for group in config.get('proxy-groups', []):
+        if 'proxies' not in group:continue
+        group['proxies']=[name for name in group['proxies'] if name not in blocked]
+        if not group['proxies']:
+            name=group['name'];group.clear();group.update(name=name,type='select',proxies=['REJECT'])
+    return blocked
+
+
+def protect_subscription(control, text, selections, *, unavailable=None):
     """Wrap only explicitly selected Relay nodes; helpers never enter user groups."""
     import yaml
     from relay_private_transport import active, RelayNotVerified
@@ -186,6 +202,7 @@ def protect_subscription(control, text, selections):
     config = yaml.safe_load(text)
     profiles = {}
     helpers = {}
+    blocked=set()
     for index, node in enumerate(config.get('proxies', [])):
         connection = selections.get(node['name'], {})
         selected = host_id(connection.get('settings', {}))
@@ -195,24 +212,29 @@ def protect_subscription(control, text, selections):
                       and row['transport'] == network and row['listen_port'] == node['port']), None)
         # Authenticated TCP uses its own pinned transport, independent of UDP readiness.
         if network == 'tcp' and route and route.get('auth'): continue
-        if selected not in profiles:
-            profiles[selected] = active(control, selected)
-        profile = profiles[selected]
-        if not profile: continue
-        if after(connection.get('settings', {})):
-            raise ValueError('Защищённый Relay требует клиентский вход на Relay перед CDN')
-        if not route:
-            raise RelayNotVerified('Не найден защищённый маршрут подключения. Проверьте настройки защищённого Relay.')
-        destination = {'ip': route['target_ip'], 'port': route['target_port'], 'network': network}
-        if destination not in profile['targets'] or (
-                node['type'] == 'ss' and node.get('udp')
-                and {**destination, 'network': 'udp'} not in profile['targets']):
-            raise RelayNotVerified('Маршрут подключения не включён в политику защищённого Relay. '
-                                   'Настройте защищённый транспорт с актуальными маршрутами.')
+        try:
+            if selected not in profiles:
+                profiles[selected] = active(control, selected)
+            profile = profiles[selected]
+            if not profile: continue
+            if after(connection.get('settings', {})):
+                raise ValueError('Защищённый Relay требует клиентский вход на Relay перед CDN')
+            if not route:
+                raise RelayNotVerified('Не найден защищённый маршрут подключения. Проверьте настройки защищённого Relay.')
+            destination = {'ip': route['target_ip'], 'port': route['target_port'], 'network': network}
+            if destination not in profile['targets'] or (
+                    node['type'] == 'ss' and node.get('udp')
+                    and {**destination, 'network': 'udp'} not in profile['targets']):
+                raise RelayNotVerified('Маршрут подключения не включён в политику защищённого Relay. '
+                                       'Настройте защищённый транспорт с актуальными маршрутами.')
+        except RelayNotVerified:
+            if unavailable is None:raise
+            blocked.add(node['name']);continue
         config['proxies'][index] = protect_node(node, profile, destination)
         helper = mihomo_transport(profile);helpers[helper['name']] = helper
-    if not helpers: return text
+    if not helpers and not blocked: return text
     if any(node['name'] in helpers for node in config['proxies'] + config.get('proxy-groups', [])):
         raise ValueError('Имя транспортного узла занято')
     config['proxies'].extend(helpers.values())
+    if blocked:unavailable.update(omit_unavailable_nodes(config,blocked))
     return yaml.safe_dump(config, allow_unicode=True, sort_keys=False)

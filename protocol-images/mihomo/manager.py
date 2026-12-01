@@ -5057,7 +5057,7 @@ def relay_connection_control():
     return RelayManager(DATA_ROOT.parent, public_endpoint())
 
 
-def with_relay_labels(connections):
+def with_relay_labels(connections, *, unavailable=None):
     """Use current ROUTES names only in the exported copy of each connection."""
     selected = {relay_connections.host_id(item.get('settings', {})) for item in connections} - {''}
     names = {host['id']: host['name'] for host in relay_connection_control().read()['hosts']} if selected else {}
@@ -5067,8 +5067,12 @@ def with_relay_labels(connections):
         selected = relay_connections.host_id(settings)
         if selected and selected not in names:
             from relay_private_transport import active as private_transport
-            if private_transport(relay_connection_control(), selected):
-                raise ValueError('Защищённый Relay отсутствует в реестре; обновите настройки подключения')
+            try:
+                if private_transport(relay_connection_control(), selected):
+                    raise ValueError('Защищённый Relay отсутствует в реестре; обновите настройки подключения')
+            except RelayNotVerified:
+                if unavailable is None:raise
+                unavailable.add(str(item.get('id') or selected));continue
             # An after-CDN route also needs a Cloudflare origin change. It
             # cannot be turned into a direct route by changing client fields.
             if relay_cdn.after(settings):
@@ -5248,7 +5252,7 @@ def render_vless_tls(credential: dict[str, Any], proxy_name: str) -> list[str]:
     return render_vless_cdn({**credential, "cdn_domain": credential.get("tls_domain", ""), "cdn_path": credential.get("tls_path", "/"), "cdn_transport": credential.get("tls_transport", "xhttp"), "cdn_xhttp_mode": credential.get("tls_xhttp_mode", "auto")}, proxy_name)
 
 
-def render_profile(item: dict[str, Any], device_id: str | None = None, *, resolve_relays: bool = True) -> str:
+def render_profile(item: dict[str, Any], device_id: str | None = None, *, resolve_relays: bool = True, unavailable_relays=None) -> str:
     default_names = {
         "transport-awg": "AWG",
         "transport-wg": "WG",
@@ -5264,7 +5268,7 @@ def render_profile(item: dict[str, Any], device_id: str | None = None, *, resolv
     connections = [connection for connection in normalized.get("connections", []) if connection.get("component") in default_names and connection.get("device_id", "device-1") == selected_device]
     configured_connections = bool(connections)
     connections = compatible_connections(connections, reality_connection_settings)
-    connections = with_relay_labels(connections) if resolve_relays else connections
+    connections = with_relay_labels(connections, **({'unavailable':unavailable_relays} if unavailable_relays is not None else {})) if resolve_relays else connections
     redirect = relay_client_lines if resolve_relays else lambda connection, lines: lines
     if not connections and not configured_connections:
         raise HTTPException(status_code=409, detail="У профиля нет подключений Mihomo")
@@ -5481,7 +5485,8 @@ def render_profile(item: dict[str, Any], device_id: str | None = None, *, resolv
         raise HTTPException(409, str(exc)) from None
     if resolve_relays:
         selections = {name: connection for connection, direct, cdn, tls in rendered for name in (direct, cdn, tls) if name}
-        text = relay_privacy.protect_subscription(relay_connection_control(), text, selections)
+        text = relay_privacy.protect_subscription(relay_connection_control(), text, selections,
+                                                **({'unavailable':unavailable_relays} if unavailable_relays is not None else {}))
         import relay_ingress
         text = relay_ingress.protect_subscription(relay_connection_control(), text, selections)
     return text
@@ -5550,7 +5555,7 @@ def require_yaml_export(requested_format: str | None = None, metadata: dict[str,
                                  "Экспорт sing-box/Xray JSON и URI-подписок удалён. Используйте клиент с поддержкой Mihomo/Clash YAML и добавьте общую ссылку профиля заново.")
 
 
-def render_client_profile(item: dict[str, Any], device_id: str, requested_format: str | None = None, *, selected_channels=True, core_version=None) -> tuple[str, str]:
+def render_client_profile(item: dict[str, Any], device_id: str, requested_format: str | None = None, *, selected_channels=True, core_version=None, unavailable_relays=None) -> tuple[str, str]:
     require_yaml_export(requested_format)
     profile = normalize_profile(item)
     profile["connections"] = subscription_limits.client_connections(profile, effective_client_connections(profile.get("connections", [])))
@@ -5565,14 +5570,16 @@ def render_client_profile(item: dict[str, Any], device_id: str, requested_format
     selected = client_channels.active(record)
     if selected_channels and not selected:
         profile['connections'] = [entry for entry in profile['connections'] if not entry.get('selection_candidate')]
-    config = render_profile(profile, device_id)
+    options={'unavailable_relays':unavailable_relays} if unavailable_relays is not None else {}
+    config = render_profile(profile, device_id, **options)
     if selected_channels:
         import yaml
         if selected and selected.get('source_digest') == client_channels.digest(yaml.safe_load(config)):
             config = client_channels.render(config, record)
         elif any(entry.get('selection_candidate') for entry in profile['connections']):
             profile['connections'] = [entry for entry in profile['connections'] if not entry.get('selection_candidate')]
-            config = render_profile(profile, device_id)
+            if unavailable_relays is not None:unavailable_relays.clear()
+            config = render_profile(profile, device_id, **options)
     validate_rendered_profile(config)
     return config, "yaml"
 
@@ -5986,8 +5993,17 @@ def public_profile_subscription(token: str, request: Request, allow_changes: boo
             if latest is None or not hmac.compare_digest(str(latest.get("subscription_token", "")), token):
                 raise HTTPException(404, "Subscription not found")
             selected_profile = record_common_subscription_access(latest, subscription_device_metadata(request), read_only=allow_changes is False)
+    unavailable_relays=set()
     try:
-        config, extension = render_client_profile(selected_profile, selected_device, core_version=metadata.get('core_version', ''))
+        try:
+            config, extension = render_client_profile(selected_profile, selected_device, core_version=metadata.get('core_version', ''))
+        except RelayNotVerified:
+            # Public refreshes retain independently usable channels. Administrative
+            # exports stay strict; no failed protected socket is exported raw.
+            config, extension = render_client_profile(selected_profile, selected_device,
+                core_version=metadata.get('core_version', ''),unavailable_relays=unavailable_relays)
+            if not any(not node['name'].startswith(relay_privacy.PREFIX) for node in yaml.safe_load(config).get('proxies', [])):
+                raise HTTPException(503,'Защищённые маршруты временно недоступны. Повторите обновление позже.',headers={'Retry-After':'60','Cache-Control':'no-store'})
     except Exception:
         request.state.evidence_reason = 'subscription_render_failed'
         raise
@@ -6005,6 +6021,7 @@ def public_profile_subscription(token: str, request: Request, allow_changes: boo
             "Content-Disposition": f'inline; filename="{Path(profile_export_filename(selected_profile)).stem}.{extension}"',
             "Profile-Update-Interval": "24",
             "X-Subscription-Source": "pro",
+            **({'X-Subscription-Warning':'relay_not_verified','X-Subscription-Omitted-Nodes':str(len(unavailable_relays))} if unavailable_relays else {}),
             "X-Nodera-Reports-Version": "1" if signer is not None else "0",
             "X-Nodera-Reports-Features": "diagnostics" if signer is not None else "",
             **subscription_signing.proof_headers(signer, config.encode('utf-8'), str(request.url), nonce),
