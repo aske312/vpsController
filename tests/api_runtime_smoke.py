@@ -1,12 +1,16 @@
 """Run in a clean environment containing only api/requirements.txt, never test extras."""
 import ast
 import importlib
+import importlib.util
 from pathlib import Path
 import sys
 
 root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root))
-importlib.import_module('api.main')
+spec=importlib.util.spec_from_file_location('vps_control_api_runtime',root/'api/main.py')
+module=importlib.util.module_from_spec(spec)
+sys.modules[spec.name]=module
+spec.loader.exec_module(module)
 
 # Startup hooks may defer imports until Linux lifespan entry. Check them without
 # starting services, sending notifications, or writing to the host's data folder.
