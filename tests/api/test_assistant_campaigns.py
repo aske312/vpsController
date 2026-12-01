@@ -5,6 +5,7 @@ import threading
 import types
 import unittest
 import uuid
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -16,6 +17,7 @@ import assistant_campaigns as campaigns
 import assistant_campaign_delivery as delivery
 import assistant_contacts as contacts
 import assistant_control as control
+import assistant_campaign_schedule as schedules
 
 bot=load_module('campaign_test_bot','protocol-images/nodera-bot/bot.py')
 
@@ -248,9 +250,157 @@ class CampaignTests(unittest.TestCase):
         for headers in [{},{'Authorization':'Bearer synthetic-owner-token','X-MCP-Actor':'11'}]:
             self.assertEqual(client.get('/api/assistant/campaigns',headers=headers).status_code,401)
             self.assertEqual(client.post('/api/assistant/campaigns',json=self.draft().model_dump(),headers=headers).status_code,401)
+            path='/api/assistant/campaigns/'+'a'*32+'/schedule'
+            self.assertEqual(client.post(path,json={'revision':1,'confirmation':'a'*32,
+                'schedule':{'mode':'daily','first_at':int(self.now+60),'timezone':'UTC'}},headers=headers).status_code,401)
+            self.assertEqual(client.request('DELETE',path,json={'revision':1},headers=headers).status_code,401)
         api.app.dependency_overrides[api.require_token]=lambda:None
         self.addCleanup(api.app.dependency_overrides.clear)
         self.assertEqual(client.get('/api/assistant/campaigns').status_code,200)
+
+    def reusable(self, **changes):
+        draft=self.draft(**changes).model_copy(update={'reusable':True})
+        saved=campaigns.save(self.env,draft)
+        preview=campaigns.preview(self.env,saved['id'],campaigns.Revision(revision=saved['revision']))
+        return saved, campaigns.Launch(revision=saved['revision'],confirmation=preview['confirmation'])
+
+    def schedule(self, saved, launch, **changes):
+        return schedules.configure(self.env,saved['id'],schedules.Configure(**launch.model_dump(),
+            schedule={'mode':'daily','first_at':int(self.now+60),'timezone':'UTC',**changes}))
+
+    def test_reusable_launches_are_independent_and_lost_response_retry_does_not_duplicate(self):
+        saved,launch=self.reusable(kind='poll',questions=[question()])
+        first=campaigns.launch(self.env,saved['id'],launch)
+        again=campaigns.launch(self.env,saved['id'],launch)
+        self.assertEqual(first['id'],again['id'])
+        self.assertNotEqual(first['id'],saved['id'])
+        self.assertEqual(first['source_id'],saved['id'])
+        self.assertFalse(first['reusable'])
+        self.assertEqual(campaigns.detail(self.env,saved['id'])['state'],'draft')
+        preview=campaigns.preview(self.env,saved['id'],campaigns.Revision(revision=1))
+        second=campaigns.launch(self.env,saved['id'],campaigns.Launch(revision=1,confirmation=preview['confirmation']))
+        self.assertNotEqual(first['id'],second['id'])
+        self.assertEqual(campaigns.detail(self.env,saved['id'])['run_count'],2)
+        self.drain(10)
+        polls=[row for row in self.rows(first['id']) if row['step']==0]
+        self.event(kind='poll',update_id=918,poll_id=polls[0]['poll_id'],option_ids=[0])
+        self.assertEqual(campaigns.detail(self.env,first['id'])['respondents'],1)
+        self.assertEqual(campaigns.detail(self.env,second['id'])['respondents'],0)
+
+    def test_once_schedule_is_durable_idempotent_and_does_not_send_early(self):
+        saved,launch=self.reusable()
+        first=self.schedule(saved,launch,mode='once')
+        second=self.schedule(saved,launch,mode='once')
+        self.assertEqual(first['schedule'],second['schedule'])
+        with self.assertRaises(HTTPException):campaigns.launch(self.env,saved['id'],launch)
+        self.assertEqual(self.calls,[])
+        delivery.deliver(self.env)
+        self.assertEqual(campaigns.detail(self.env,saved['id'])['run_count'],0)
+        self.now+=61
+        self.drain(2)
+        source=campaigns.detail(self.env,saved['id'])
+        self.assertFalse(source['schedule']['enabled'])
+        self.assertIsNone(source['schedule']['next_at'])
+        self.assertEqual(source['run_count'],1)
+        self.assertEqual(len(self.calls),1)
+        self.drain(2)
+        self.assertEqual(len(self.calls),1)
+
+    def test_daily_schedule_skips_missed_slots_and_refreshes_the_audience(self):
+        saved,launch=self.reusable(audience={'mode':'subscribers'})
+        self.schedule(saved,launch)
+        self.now+=3*86400+60
+        self.drain(1)
+        source=campaigns.detail(self.env,saved['id'])
+        self.assertEqual(source['run_count'],1)
+        self.assertGreater(source['schedule']['next_at'],self.now)
+        self.profiles['22']['notices_disabled']=True
+        self.settings['accounts'].append({'telegram_id':66,'mihomo_profile_id':'new-profile'})
+        self.now=source['schedule']['next_at']
+        self.drain(2)
+        self.assertEqual(campaigns.detail(self.env,saved['id'])['run_count'],2)
+        self.assertEqual([call[2]['chat_id'] for call in self.calls],[22,66])
+
+    def test_schedule_pause_survives_reload_and_protects_active_definition(self):
+        saved,launch=self.reusable()
+        scheduled=self.schedule(saved,launch)
+        with self.assertRaises(HTTPException):
+            campaigns.save(self.env,campaigns.Draft.model_validate({**{key:saved[key] for key in campaigns.Draft.model_fields},'text':'Изменено'}))
+        schedules.pause(self.env,saved['id'],campaigns.Revision(revision=1))
+        self.now+=86400
+        self.drain(2)
+        self.assertEqual(campaigns.detail(self.env,saved['id'])['run_count'],0)
+        self.assertFalse(campaigns.detail(self.env,saved['id'])['schedule']['enabled'])
+        # A retried configure with its old confirmation cannot re-enable a paused schedule.
+        repeated=self.schedule(saved,launch,first_at=scheduled['schedule']['first_at'])
+        self.assertFalse(repeated['schedule']['enabled'])
+
+    def test_schedule_scope_readiness_expiration_and_history_limit(self):
+        saved,launch=self.reusable()
+        self.schedule(saved,launch,until_at=int(self.now+120))
+        self.now+=61
+        with patch.object(campaigns,'ready',return_value=False):self.drain(1)
+        self.assertEqual(campaigns.detail(self.env,saved['id'])['run_count'],0)
+        self.settings['bot_token']='654321:other'
+        self.drain(1)
+        self.assertEqual(campaigns.overview(self.env)['items'],[])
+        self.settings['bot_token']='123456:synthetic-secret'
+        self.now+=120
+        self.drain(1)
+        self.assertEqual(campaigns.detail(self.env,saved['id'])['run_count'],0)
+        self.assertFalse(campaigns.detail(self.env,saved['id'])['schedule']['enabled'])
+        preview=campaigns.preview(self.env,saved['id'],campaigns.Revision(revision=1))
+        launch=campaigns.Launch(revision=1,confirmation=preview['confirmation'])
+        self.schedule(saved,launch)
+        self.now+=61
+        with patch.object(campaigns,'MAX_CAMPAIGNS',1):self.drain(1)
+        result=campaigns.detail(self.env,saved['id'])
+        self.assertFalse(result['schedule']['enabled'])
+        self.assertIn('лимит',result['schedule']['last_error'])
+
+    def test_scheduling_requires_fresh_preview_reusable_definition_and_future_time(self):
+        ordinary,preview=self.launch()
+        with self.assertRaises(HTTPException):self.schedule(ordinary,campaigns.Launch(revision=1,confirmation=preview['confirmation']))
+        saved,launch=self.reusable()
+        with self.assertRaises(HTTPException):self.schedule(saved,launch,first_at=int(self.now-1))
+        with self.assertRaises(HTTPException):self.schedule(saved,launch.model_copy(update={'confirmation':'f'*32}))
+        self.profiles['22']['notices_disabled']=True
+        with self.assertRaises(HTTPException):self.schedule(saved,launch)
+        self.profiles['22']['notices_disabled']=False
+        self.now+=601
+        with self.assertRaises(HTTPException):self.schedule(saved,launch)
+
+
+class CampaignCalendarTests(unittest.TestCase):
+    def stamp(self, value): return int(datetime.fromisoformat(value).timestamp())
+
+    def test_daily_and_weekly_preserve_local_time_through_dst_without_double_fall_send(self):
+        config={'mode':'daily','first_at':self.stamp('2027-03-27T09:00:00+01:00'),'timezone':'Europe/Berlin'}
+        expected=self.stamp('2027-03-28T09:00:00+02:00')
+        self.assertEqual(schedules.next_after(config,config['first_at']),expected)
+        config['mode']='weekly'
+        self.assertEqual(schedules.next_after(config,config['first_at']),self.stamp('2027-04-03T09:00:00+02:00'))
+        config={'mode':'daily','first_at':self.stamp('2027-03-27T02:30:00+01:00'),'timezone':'Europe/Berlin'}
+        spring=schedules.next_after(config,config['first_at'])
+        self.assertEqual(spring,self.stamp('2027-03-28T03:30:00+02:00'))
+        self.assertEqual(schedules.next_after(config,spring),self.stamp('2027-03-29T02:30:00+02:00'))
+        config={'mode':'daily','first_at':self.stamp('2027-10-30T02:30:00+02:00'),'timezone':'Europe/Berlin'}
+        self.assertEqual(schedules.next_after(config,self.stamp('2027-10-31T02:45:00+02:00')),self.stamp('2027-11-01T02:30:00+01:00'))
+
+    def test_custom_weekdays_intervals_and_end_date(self):
+        config={'mode':'custom','first_at':self.stamp('2026-12-01T10:00:00+03:00'),'timezone':'Europe/Moscow',
+                'interval_weeks':2,'weekdays':[0,2]}
+        first=schedules.next_after(config,config['first_at']-1)
+        self.assertEqual(first,self.stamp('2026-12-02T10:00:00+03:00'))
+        self.assertEqual(schedules.next_after(config,first),self.stamp('2026-12-14T10:00:00+03:00'))
+        config['until_at']=first
+        self.assertIsNone(schedules.next_after(config,first))
+
+    def test_schedule_validation_rejects_bad_zone_days_intervals_and_dates(self):
+        base={'mode':'custom','first_at':1800000000,'timezone':'Europe/Moscow','weekdays':[0,4]}
+        for change in [{'timezone':'Invalid/Zone'},{'weekdays':[]},{'weekdays':[True]},{'weekdays':[7]},
+                       {'interval_weeks':0},{'interval_weeks':53},{'until_at':1799999999},{'first_at':True}]:
+            with self.subTest(change=change),self.assertRaises(ValidationError):schedules.Schedule.model_validate({**base,**change})
 
 
 class BotCampaignTests(unittest.IsolatedAsyncioTestCase):

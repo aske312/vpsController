@@ -68,6 +68,8 @@ def _deliver(api):
         now=time.time();bot=campaigns.scope(settings)
         db.execute("UPDATE deliveries SET state='cancelled' WHERE state='pending' AND campaign IN (SELECT id FROM campaigns WHERE bot<>?)",(bot,))
         if not campaigns.ready(settings):return
+        from assistant_campaign_schedule import enqueue_due
+        enqueue_due(api,db,settings,now)
         clock=db.execute('SELECT due FROM delivery_clock WHERE bot=?',(bot,)).fetchone()
         if clock and clock['due']>now:return
         item=db.execute("""SELECT d.* FROM deliveries d JOIN campaigns c ON c.id=d.campaign

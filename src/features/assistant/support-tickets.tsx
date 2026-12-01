@@ -61,7 +61,7 @@ export function SupportTickets({ request, active, blocked, onUpdate }: { request
       <button type="button" className="ghostButton" disabled={loading || busy} onClick={() => { setError(""); setRefresh(value => value + 1); }}><ChatIcon name="refresh"/>Обновить</button></header>
     {inbox?.bot_ready === false && <div className="campaignSetup"><span>Для приёма заявок включите NoderaBot и обновите Nodera: нужен бот версии 1.25.10 или новее.</span><button type="button" className="ghostButton" disabled={blocked || busy} onClick={() => void onUpdate()}>Обновить Nodera</button></div>}
     {error && <NotificationNotice id="nodera:support-error" title="Техподдержка" message={error}/>}
-    <div className="supportColumns" aria-busy={loading}>
+    <div className={`supportColumns ${ticket ? "hasSelection" : "isBrowsing"}`} aria-busy={loading}>
       <div className="noderaSettings supportInbox">
         <div className="supportFilters" aria-label="Статус заявок">
           {(["", "new", "in_progress", "resolved"] as const).map(key => <button type="button" key={key} aria-pressed={status === key} disabled={busy} onClick={() => filter(key)}>
@@ -75,15 +75,15 @@ export function SupportTickets({ request, active, blocked, onUpdate }: { request
             <span className="supportItemHeading"><strong>{item.name}</strong><small>{date(item.created)}</small></span>
             <span className="supportExcerpt">{item.text}</span><span className="supportItemMeta"><small>№{item.id.slice(0, 8)}</small><span className={`supportStatus is-${item.status}`}>{states[item.status]}</span></span>
           </button>)}
-          {Boolean(inbox?.total) && <div className="campaignActions"><button type="button" className="ghostButton" disabled={!offset || loading} onClick={() => { setOffset(Math.max(0, offset - 50)); setSelected(""); setInbox(undefined); }}>Назад</button>
+          {Boolean(inbox && inbox.total > 50) && <div className="campaignActions"><button type="button" className="ghostButton" disabled={!offset || loading} onClick={() => { setOffset(Math.max(0, offset - 50)); setSelected(""); setInbox(undefined); }}>Назад</button>
             <span>{offset + 1}–{Math.min(offset + 50, inbox!.total)} из {inbox!.total}</span><button type="button" className="ghostButton" disabled={offset + 50 >= inbox!.total || loading} onClick={() => { setOffset(offset + 50); setSelected(""); setInbox(undefined); }}>Далее</button></div>}
         </div>
     </div>
-    {ticket ? <article className="noderaSettings supportDetail"><div className="supportItemHeading"><h3>Заявка №{ticket.id.slice(0, 8)}</h3><span className={`supportStatus is-${ticket.status}`}>{states[ticket.status]}</span></div>
+    {ticket ? <article className="noderaSettings supportDetail"><div className="supportItemHeading"><h3>Заявка №{ticket.id.slice(0, 8)}</h3><div className="campaignActions"><span className={`supportStatus is-${ticket.status}`}>{states[ticket.status]}</span><button type="button" className="ghostButton" onClick={() => setSelected("")}>К списку</button></div></div>
       <div className="supportContact"><strong>{ticket.name}</strong><span>{ticket.username ? `@${ticket.username} · ` : ""}Telegram ID: {ticket.actor}</span><small>Создана {date(ticket.created)} · Обновлена {date(ticket.updated)}</small></div>
       <p className="supportText">{ticket.text}</p>
       <div className="supportStatusActions"><span>Статус обработки</span><div className="campaignActions">{(Object.keys(states) as Status[]).map(key => <button type="button" className={key === "in_progress" && ticket.status === "new" ? "primaryButton" : "ghostButton"} key={key} disabled={blocked || busy || ticket.status === key} onClick={() => void changeStatus(key)}>{key === "new" ? "Вернуть в новые" : key === "in_progress" ? "Взять в работу" : "Отметить решённой"}</button>)}</div><small>Пользователь увидит статус в разделе «Техподдержка» бота.</small></div>
-    </article> : <div className="noderaSettings supportDetail supportEmpty"><ChatIcon name="chat"/><strong>Выберите заявку</strong><p>Здесь будут текст обращения, контакт пользователя и статус обработки.</p></div>}
+    </article> : null}
   </div>
 </section>;
 }

@@ -155,6 +155,9 @@
 .mcpWorkspace .mcpToggle { display:flex; align-items:center; gap:6px; }
 .mcpActor { width:min(100%,280px); }
 .noderaHero { --nodera-hero-height:clamp(212px,24vw,285px); display:flex; flex-direction:column; justify-content:space-between; gap:14px; min-height:var(--nodera-hero-height); padding:18px; }
+.noderaHero:is([data-panel=campaigns],[data-panel=support]) { --nodera-hero-height:180px; min-height:0; justify-content:flex-start; padding:12px; gap:10px; }
+.noderaHero:is([data-panel=campaigns],[data-panel=support]) .noderaHeroContent { gap:8px; }
+.noderaHero:is([data-panel=campaigns],[data-panel=support]) .mcpIdentity h1 { font-size:24px; }
 .noderaHeroContent { display:grid; gap:12px; min-width:0; width:min(100%,480px); }
 .mcpWorkspace .noderaHeroDescription { max-width:430px; color:var(--muted); font-size:12px; line-height:1.65; }
 .noderaHeroSummary { display:none; }

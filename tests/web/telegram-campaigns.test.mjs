@@ -25,9 +25,10 @@ function mount({ ready = true, rejectSend = false } = {}) {
   const request = async (path,options) => {
     if (!options?.method) return path === '/assistant/campaigns' ? {ready,recipients,items:saved?[saved]:[]} : saved;
     const body = options.body && JSON.parse(options.body); writes.push({path,body});
-    if (path === '/assistant/campaigns') return saved = {...body,revision:1,state:'draft'};
+    if (path === '/assistant/campaigns') return saved = {...body,revision:1,state:'draft',delivery_counts:{},step_counts:{},pending_steps:0,unconfirmed_closes:0,respondents:0,completed_responses:0,answer_total:0,results:[],recipient_count:0};
     if (path.endsWith('/preview')) return {campaign:saved,confirmation:'a'.repeat(32),recipients,excluded:[]};
     if (path.endsWith('/send')) { if (rejectSend) throw new Error('Соединение потеряно'); return {...saved,state:'active'}; }
+    if (path.endsWith('/schedule')) return saved={...saved,schedule:{...body.schedule,enabled:options.method!=='DELETE',next_at:body.schedule?.first_at,last_error:''}};
     throw new Error(path);
   };
   const props = {request,active:true,blocked:false,onDirtyChange:value=>dirty.push(value),onUpdate:async()=>{}};
@@ -75,6 +76,52 @@ test('preview saves without sending, and ambiguous launch retries reuse the conf
   } finally {view.close();}
 });
 
-test('an outdated bot allows drafts but keeps launch preview disabled',async()=>{
-  const view=mount({ready:false}); try {await edit(view); assert.equal(button(view.render(),'Предварительный просмотр').props.disabled,true); assert.equal(button(view.render(),'Сохранить черновик').props.disabled,false); assert.equal(view.writes.length,0);} finally {view.close();}
+test('an outdated bot allows reusable drafts but keeps launch preview disabled',async()=>{
+  const view=mount({ready:false}); try {await edit(view); assert.equal(button(view.render(),'Предварительный просмотр').props.disabled,true); assert.equal(button(view.render(),'Сохранить заготовку').props.disabled,false); assert.equal(view.writes.length,0);} finally {view.close();}
+});
+
+test('presets populate a reusable draft without writing or sending anything',async()=>{
+  const view=mount(); try {
+    view.render();await flush();button(view.render(),'Опрос качества').props.onClick();
+    assert.equal(field(view.render(),'Формат').props.value,'poll');
+    assert.equal(field(view.render(),'Название').props.value,'Как работает подключение?');
+    assert.equal(nodes(view.render()).find(node=>node.type==='input'&&node.props.type==='checkbox'&&node.props.checked).props.checked,true);
+    assert.equal(view.writes.length,0);
+  }finally{view.close();}
+});
+
+test('custom weekdays and interval are only scheduled after explicit preview confirmation',async()=>{
+  const view=mount(); try {
+    await edit(view);
+    field(view.render(),'Когда отправлять').props.onChange({target:{value:'custom'}});
+    field(view.render(),'Первая отправка').props.onChange({target:{value:'2090-01-02T10:00'}});
+    field(view.render(),'Окончание, необязательно').props.onChange({target:{value:'2090-03-02T10:00'}});
+    field(view.render(),'Повторять каждые, недель').props.onChange({target:{value:'2'}});
+    button(view.render(),'Вт').props.onClick();button(view.render(),'Чт').props.onClick();
+    button(view.render(),'Предварительный просмотр').props.onClick();await flush();
+    assert.deepEqual(view.writes.map(item=>item.path.split('/').at(-1)),['campaigns','preview']);
+    const dialog=nodes(view.render()).find(node=>node.type===view.Dialog);
+    assert.equal(dialog.props.submitLabel,'Сохранить расписание');
+    dialog.props.submit();await flush();
+    const scheduled=view.writes.at(-1);
+    assert.ok(scheduled.path.endsWith('/schedule'));
+    assert.equal(scheduled.body.schedule.mode,'custom');
+    assert.equal(scheduled.body.schedule.interval_weeks,2);
+    assert.deepEqual(scheduled.body.schedule.weekdays,[0,2,4]);
+    assert.ok(scheduled.body.schedule.until_at>scheduled.body.schedule.first_at);
+    assert.equal(view.writes.some(item=>item.path.endsWith('/send')),false);
+  }finally{view.close();}
+});
+
+test('a saved reusable draft can reopen and preview again without creating another definition',async()=>{
+  const view=mount();try {
+    await edit(view);
+    nodes(view.render()).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});await flush();
+    assert.equal(view.writes[0].body.reusable,true);
+    button(view.render(),'Закрыть редактор').props.onClick();
+    button(view.render(),'Открыть заготовку').props.onClick();
+    button(view.render(),'Предварительный просмотр').props.onClick();await flush();
+    assert.equal(view.writes.filter(item=>item.path==='/assistant/campaigns').length,1);
+    assert.ok(nodes(view.render()).find(node=>node.type===view.Dialog));
+  }finally{view.close();}
 });

@@ -65,6 +65,7 @@ class Draft(BaseModel):
     text: str = Field(default='', max_length=3000)
     audience: Audience = Field(default_factory=Audience)
     questions: list[Question] = Field(default_factory=list, max_length=10)
+    reusable: StrictBool = False
 
     @model_validator(mode='after')
     def valid(self):
@@ -149,6 +150,14 @@ def database(api):
             campaign TEXT NOT NULL, step INTEGER NOT NULL, payload TEXT NOT NULL, at REAL NOT NULL,
             PRIMARY KEY(bot,update_id));
           CREATE TABLE IF NOT EXISTS delivery_clock (bot TEXT PRIMARY KEY, due REAL NOT NULL);
+          CREATE TABLE IF NOT EXISTS campaign_runs (
+            source TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+            token TEXT NOT NULL, run TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+            PRIMARY KEY(source,token));
+          CREATE TABLE IF NOT EXISTS campaign_schedules (
+            source TEXT PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE,
+            config TEXT NOT NULL, confirmation TEXT NOT NULL, enabled INTEGER NOT NULL,
+            next_at REAL, last_at REAL, last_error TEXT NOT NULL DEFAULT '');
         ''')
         db.execute('PRAGMA max_page_count='+str(256*1024*1024//db.execute('PRAGMA page_size').fetchone()[0]))
         if not (control.directory(api)/'.privacy-key').exists() and db.execute('SELECT 1 FROM campaigns LIMIT 1').fetchone():
@@ -229,6 +238,12 @@ def get_row(db, identity, settings):
 def public(api, db, row, *, details=False, offset=0):
     value={**definition(api,row), 'revision':row['revision'], 'state':row['state'],
            'created_at':row['created'],'updated_at':row['updated'],'recipient_count':len(json.loads(row['audience']))}
+    schedule=db.execute('SELECT * FROM campaign_schedules WHERE source=?',(row['id'],)).fetchone()
+    value['schedule']={**json.loads(schedule['config']), 'enabled':bool(schedule['enabled']),
+                       'next_at':schedule['next_at'],'last_at':schedule['last_at'],'last_error':schedule['last_error']} if schedule else None
+    origin=db.execute('SELECT source FROM campaign_runs WHERE run=?',(row['id'],)).fetchone()
+    value['source_id']=origin['source'] if origin else None
+    value['run_count']=db.execute('SELECT COUNT(*) FROM campaign_runs WHERE source=?',(row['id'],)).fetchone()[0]
     counts=db.execute('SELECT state,COUNT(*) n FROM deliveries WHERE campaign=? AND step=-1 GROUP BY state',(row['id'],)).fetchall()
     value['delivery_counts']={item['state']:item['n'] for item in counts}
     value['pending_steps']=db.execute("SELECT COUNT(*) FROM deliveries WHERE campaign=? AND state IN ('pending','sending')",(row['id'],)).fetchone()[0]
@@ -272,6 +287,8 @@ def save(api, draft):
         if existing:
             row=get_row(db,draft.id,settings)
             if row['state']!='draft': raise HTTPException(409,'Запущенную рассылку нельзя редактировать')
+            if db.execute('SELECT 1 FROM campaign_schedules WHERE source=? AND enabled=1',(draft.id,)).fetchone():
+                raise HTTPException(409,'Приостановите расписание перед изменением заготовки')
             if row['revision']!=draft.revision:
                 if definition(api,row)==config:return public(api,db,row,details=True)
                 raise HTTPException(409,'Черновик изменился; обновите страницу')
@@ -303,6 +320,10 @@ def launch(api, identity, payload):
     settings=control.read(api);require_ready(settings)
     with database(api) as db:
         row=get_row(db,identity,settings)
+        run=db.execute('SELECT run FROM campaign_runs WHERE source=? AND token=?',(identity,payload.confirmation)).fetchone()
+        if run:return public(api,db,get_row(db,run['run'],settings),details=True)
+        if db.execute('SELECT 1 FROM campaign_schedules WHERE source=? AND confirmation=?',(identity,payload.confirmation)).fetchone():
+            raise HTTPException(409,'Этот просмотр уже использован для расписания; откройте новый')
         if row['state']!='draft':
             if row['confirmation']==payload.confirmation:return public(api,db,row,details=True)
             raise HTTPException(409,'Рассылка уже запущена или завершена')
@@ -311,6 +332,10 @@ def launch(api, identity, payload):
                 or not row['preview_expires'] or row['preview_expires']<time.time() or digest(selected)!=row['preview_digest']):
             raise HTTPException(409,'Черновик или аудитория изменились; откройте предварительный просмотр снова')
         now=time.time()
+        if definition(api,row).get('reusable'):
+            from assistant_campaign_schedule import start_run
+            run=start_run(api,db,row,selected,payload.confirmation,now)
+            return public(api,db,get_row(db,run,settings),details=True)
         db.execute("UPDATE campaigns SET state='active',audience=?,updated=? WHERE id=?",(json.dumps([item['telegram_id'] for item in selected]),now,identity))
         db.executemany('INSERT INTO deliveries(campaign,recipient,step,state,due) VALUES(?,?,?,\'pending\',?)',
             [(identity,item['telegram_id'],-1,now) for item in selected])

@@ -53,6 +53,7 @@ import assistant_privacy
 import assistant_personalization
 import assistant_contacts
 import assistant_campaigns
+import assistant_campaign_schedule
 import assistant_support
 import assistant_commands
 import assistant_chat_commands
@@ -798,6 +799,16 @@ def campaign_send(identity: str, payload: assistant_campaigns.Launch, _: None = 
 @app.post('/api/assistant/campaigns/{identity}/close')
 def campaign_close(identity: str, _: None = Depends(require_token)) -> dict:
     return assistant_campaigns.close(sys.modules[__name__], identity)
+
+
+@app.post('/api/assistant/campaigns/{identity}/schedule')
+def campaign_schedule(identity: str, payload: assistant_campaign_schedule.Configure, _: None = Depends(require_token)) -> dict:
+    return assistant_campaign_schedule.configure(sys.modules[__name__], identity, payload)
+
+
+@app.delete('/api/assistant/campaigns/{identity}/schedule')
+def campaign_pause(identity: str, payload: assistant_campaigns.Revision, _: None = Depends(require_token)) -> dict:
+    return assistant_campaign_schedule.pause(sys.modules[__name__], identity, payload)
 
 
 @app.delete('/api/assistant/campaigns/{identity}')
