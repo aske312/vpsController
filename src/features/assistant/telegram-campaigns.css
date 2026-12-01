@@ -6,6 +6,7 @@
 .campaignAudienceCount,.campaignSectionHeading>span { color:var(--muted); font-size:11px; }
 .campaignToolbar,.campaignSectionHeading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
 .campaignToolbar>div,.campaignSectionHeading>div { display:grid; gap:3px; }
+.campaignSectionHeading>.campaignActions { display:flex; align-items:center; }
 .campaignToolbar.noderaSettings { display:flex; padding:8px 10px; }
 .campaignColumns { display:grid; grid-template-columns:260px minmax(0,1fr); gap:8px; align-items:start; min-width:0; }
 .campaignColumns.isBrowsing { grid-template-columns:minmax(0,1fr); }
@@ -17,6 +18,13 @@
 .campaignHistoryItem :is(span,small) { color:var(--muted); font-size:10px; }
 .campaignHistoryItem:hover:not(:disabled) { border-color:var(--line-strong); }
 .campaignHistoryItem[aria-pressed=true] { border-color:var(--cyan); background:rgba(97,207,216,.08); }
+.campaignHistoryEntry { min-width:0; display:grid; gap:5px; }
+.campaignRowActions { display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:0 2px 4px; }
+.campaignRowActions small { color:var(--muted); font-size:10px; }
+.campaignUnavailable,.campaignSavedState { padding:7px 8px; border:1px solid var(--line); border-radius:5px; font-size:11px; line-height:1.5; }
+.campaignUnavailable { color:var(--amber)!important; }
+.campaignSavedState { color:var(--muted); background:var(--panel-inset); }
+.campaignEditorFooter { position:sticky; bottom:8px; z-index:2; margin:0 -4px -4px; padding:9px; border:1px solid var(--line-strong); border-radius:7px; background:var(--panel); box-shadow:0 4px 16px #0004; }
 .isBrowsing .campaignHistoryItem { grid-template-columns:minmax(0,1fr) minmax(150px,.8fr) minmax(180px,.8fr); gap:10px; align-items:center; }
 .campaignHistoryFilters,.campaignPresets,.campaignWeekdays { display:flex; gap:5px; flex-wrap:wrap; align-items:center; }
 .campaignHistoryFilters button,.campaignWeekdays button { min-height:27px; padding:4px 7px; font-size:10px; color:var(--muted); border:1px solid var(--line); border-radius:5px; background:var(--panel-inset); cursor:pointer; }

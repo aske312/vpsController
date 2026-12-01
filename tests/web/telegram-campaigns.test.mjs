@@ -7,9 +7,9 @@ import ts from 'typescript';
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
 const text = tree => Array.isArray(tree) ? tree.map(text).join('') : tree?.props ? text(tree.props.children) : String(tree ?? '');
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-function mount({ ready = true, rejectSend = false } = {}) {
+function mount({ ready = true, rejectSend = false, eligible = true } = {}) {
   let cursor = 0, saved;
-  const slots = [], effects = [], writes = [], dirty = [];
+  const slots = [], effects = [], writes = [], dirty = [], notifications = [];
   const same = (a,b) => a && b && a.length === b.length && a.every((v,i) => Object.is(v,b[i]));
   const hooks = {
     useState(initial) { const i = cursor++; if (!(i in slots)) slots[i] = initial; return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }]; },
@@ -20,8 +20,8 @@ function mount({ ready = true, rejectSend = false } = {}) {
   const Dialog = () => null, actual = createRequire(import.meta.url), exported = {};
   const source = readFileSync(new URL('../../src/features/assistant/telegram-campaigns.tsx',import.meta.url),'utf8');
   const compiled = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  new Function('require','exports',compiled)(name => name === 'react' ? hooks : name.endsWith('.css') ? {} : name === './nodera-settings' ? {SettingsDialog:Dialog} : name === './chat-icon' ? {ChatIcon:()=>null} : name.endsWith('/notification-center') ? {useNotifier:()=>({success(){}}),usePageError(){},NotificationNotice:()=>null} : actual(name),exported);
-  const recipients = [{telegram_id:22,name:'Мария',eligible:true,subscriber:true}];
+  new Function('require','exports',compiled)(name => name === 'react' ? hooks : name.endsWith('.css') ? {} : name === './nodera-settings' ? {SettingsDialog:Dialog} : name === './chat-icon' ? {ChatIcon:()=>null} : name.endsWith('/notification-center') ? {useNotifier:()=>({success(){}}),usePageError(source,title,message){notifications.push(message);},NotificationNotice:()=>null} : actual(name),exported);
+  const recipients = [{telegram_id:22,name:'Мария',eligible,subscriber:true}];
   const request = async (path,options) => {
     if (!options?.method) return path === '/assistant/campaigns' ? {ready,recipients,items:saved?[saved]:[]} : saved;
     const body = options.body && JSON.parse(options.body); writes.push({path,body});
@@ -32,9 +32,9 @@ function mount({ ready = true, rejectSend = false } = {}) {
     throw new Error(path);
   };
   const props = {request,active:true,blocked:false,onDirtyChange:value=>dirty.push(value),onUpdate:async()=>{}};
-  return {writes,dirty,Dialog,props,render(){cursor=0; const tree=exported.TelegramCampaigns(props); effects.splice(0).forEach(fn=>fn()); return tree;},close(){slots.forEach(slot=>slot?.cleanup?.());}};
+  return {writes,dirty,notifications,Dialog,props,render(){cursor=0; const tree=exported.TelegramCampaigns(props); effects.splice(0).forEach(fn=>fn()); return tree;},close(){slots.forEach(slot=>slot?.cleanup?.());}};
 }
-function button(tree,label) { return nodes(tree).find(node=>node.type==='button' && text(node)===label); }
+function button(tree,label) { return nodes(tree).find(node=>node.type==='button' && !node.props['aria-label'] && text(node)===label); }
 function field(tree,label) { return nodes(nodes(tree).find(node=>node.type==='label' && text(node).startsWith(label))).find(node=>['input','textarea','select'].includes(node.type)); }
 async function edit(view) {
   view.render(); await flush(); button(view.render(),'Создать рассылку').props.onClick();
@@ -63,21 +63,22 @@ test('editing a multi-question survey stays local and tracks unsaved changes',as
 
 test('preview saves without sending, and ambiguous launch retries reuse the confirmation',async()=>{
   const view=mount({rejectSend:true}); try {
-    await edit(view); button(view.render(),'Предварительный просмотр').props.onClick(); await flush();
+    await edit(view); button(view.render(),'Отправить сейчас').props.onClick(); await flush();
     assert.deepEqual(view.writes.map(item=>item.path.split('/').at(-1)),['campaigns','preview']);
     let dialog=nodes(view.render()).find(node=>node.type===view.Dialog);
-    assert.equal(dialog.props.submitLabel,'Отправить 1 пользователям');
+    assert.equal(dialog.props.submitLabel,'Отправить сейчас · 1');
     dialog.props.submit(); dialog.props.submit(); await flush();
     assert.equal(view.writes.filter(item=>item.path.endsWith('/send')).length,1);
     dialog=nodes(view.render()).find(node=>node.type===view.Dialog); assert.ok(dialog);
     dialog.props.submit(); await flush();
     const sends=view.writes.filter(item=>item.path.endsWith('/send'));
     assert.equal(sends.length,2); assert.deepEqual(sends[0],sends[1]);
+    assert.ok(view.notifications.includes('Соединение потеряно'));
   } finally {view.close();}
 });
 
 test('an outdated bot allows reusable drafts but keeps launch preview disabled',async()=>{
-  const view=mount({ready:false}); try {await edit(view); assert.equal(button(view.render(),'Предварительный просмотр').props.disabled,true); assert.equal(button(view.render(),'Сохранить заготовку').props.disabled,false); assert.equal(view.writes.length,0);} finally {view.close();}
+  const view=mount({ready:false}); try {await edit(view); assert.equal(button(view.render(),'Отправить сейчас').props.disabled,true); assert.equal(button(view.render(),'Сохранить заготовку').props.disabled,false); assert.equal(view.writes.length,0); assert.ok(text(view.render()).includes('Отправка недоступна'));} finally {view.close();}
 });
 
 test('presets populate a reusable draft without writing or sending anything',async()=>{
@@ -93,15 +94,17 @@ test('presets populate a reusable draft without writing or sending anything',asy
 test('custom weekdays and interval are only scheduled after explicit preview confirmation',async()=>{
   const view=mount(); try {
     await edit(view);
+    button(view.render(),'Запланировать').props.onClick();await flush();
+    assert.deepEqual(view.writes.map(item=>item.path.split('/').at(-1)),['campaigns']);
     field(view.render(),'Когда отправлять').props.onChange({target:{value:'custom'}});
     field(view.render(),'Первая отправка').props.onChange({target:{value:'2090-01-02T10:00'}});
     field(view.render(),'Окончание, необязательно').props.onChange({target:{value:'2090-03-02T10:00'}});
     field(view.render(),'Повторять каждые, недель').props.onChange({target:{value:'2'}});
     button(view.render(),'Вт').props.onClick();button(view.render(),'Чт').props.onClick();
-    button(view.render(),'Предварительный просмотр').props.onClick();await flush();
+    nodes(view.render()).find(node=>node.type===view.Dialog).props.submit();await flush();
     assert.deepEqual(view.writes.map(item=>item.path.split('/').at(-1)),['campaigns','preview']);
     const dialog=nodes(view.render()).find(node=>node.type===view.Dialog);
-    assert.equal(dialog.props.submitLabel,'Сохранить расписание');
+    assert.equal(dialog.props.submitLabel,'Подтвердить расписание');
     dialog.props.submit();await flush();
     const scheduled=view.writes.at(-1);
     assert.ok(scheduled.path.endsWith('/schedule'));
@@ -113,15 +116,56 @@ test('custom weekdays and interval are only scheduled after explicit preview con
   }finally{view.close();}
 });
 
-test('a saved reusable draft can reopen and preview again without creating another definition',async()=>{
+test('saving returns to the saved card and sending is available without reopening the editor',async()=>{
   const view=mount();try {
     await edit(view);
     nodes(view.render()).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});await flush();
     assert.equal(view.writes[0].body.reusable,true);
-    button(view.render(),'Закрыть редактор').props.onClick();
-    button(view.render(),'Открыть заготовку').props.onClick();
-    button(view.render(),'Предварительный просмотр').props.onClick();await flush();
+    assert.equal(nodes(view.render()).some(node=>node.type==='form'),false);
+    assert.ok(text(view.render()).includes('Сохранено, ещё не отправлено'));
+    assert.equal(view.writes.length,1);
+    button(view.render(),'Отправить сейчас').props.onClick();await flush();
     assert.equal(view.writes.filter(item=>item.path==='/assistant/campaigns').length,1);
     assert.ok(nodes(view.render()).find(node=>node.type===view.Dialog));
+  }finally{view.close();}
+});
+
+test('a saved template can send straight from its list row and still requires confirmation',async()=>{
+  const view=mount();try {
+    await edit(view);nodes(view.render()).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});await flush();
+    button(view.render(),'К списку').props.onClick();
+    const send=nodes(view.render()).find(node=>node.props['aria-label']==='Отправить сейчас: Плановые работы');
+    assert.ok(send);send.props.onClick();await flush();
+    assert.deepEqual(view.writes.map(item=>item.path.split('/').at(-1)),['campaigns','preview']);
+    assert.equal(nodes(view.render()).some(node=>node.type==='form'),false);
+    const dialog=nodes(view.render()).find(node=>node.type===view.Dialog);
+    assert.equal(dialog.props.title,'Отправить рассылку');
+    assert.equal(dialog.props.submitLabel,'Отправить сейчас · 1');
+  }finally{view.close();}
+});
+
+test('schedule confirmation can return to its settings without losing selected time and weekdays',async()=>{
+  const view=mount();try {
+    await edit(view);button(view.render(),'Запланировать').props.onClick();await flush();
+    field(view.render(),'Когда отправлять').props.onChange({target:{value:'custom'}});
+    field(view.render(),'Первая отправка').props.onChange({target:{value:'2090-01-02T10:00'}});
+    button(view.render(),'Вт').props.onClick();
+    nodes(view.render()).find(node=>node.type===view.Dialog).props.submit();await flush();
+    nodes(view.render()).find(node=>node.type===view.Dialog).props.close();
+    assert.equal(nodes(view.render()).find(node=>node.type===view.Dialog).props.title,'Запланировать рассылку');
+    assert.equal(field(view.render(),'Первая отправка').props.value,'2090-01-02T10:00');
+    assert.equal(button(view.render(),'Вт').props['aria-pressed'],false);
+    assert.equal(view.writes.some(item=>item.path.endsWith('/schedule')),false);
+  }finally{view.close();}
+});
+
+test('zero eligible recipients explain the disabled sending action while saving stays available',async()=>{
+  const view=mount({eligible:false});try {
+    await edit(view);
+    assert.equal(button(view.render(),'Отправить сейчас').props.disabled,true);
+    assert.equal(button(view.render(),'Запланировать').props.disabled,true);
+    assert.equal(button(view.render(),'Сохранить заготовку').props.disabled,false);
+    assert.ok(text(view.render()).includes('Нет доступных получателей'));
+    assert.equal(view.writes.length,0);
   }finally{view.close();}
 });

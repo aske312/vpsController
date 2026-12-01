@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { createApiClient } from "../../shared/lib/api-request";
-import { NotificationNotice, useNotifier, usePageError } from "../../shared/notifications/notification-center";
+import { useNotifier, usePageError } from "../../shared/notifications/notification-center";
 import { SettingsDialog } from "./nodera-settings";
 import { ChatIcon } from "./chat-icon";
 import "./telegram-campaigns.css";
@@ -52,6 +52,7 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
   const [selection, setSelection] = useState<string>();
   const [detail, setDetail] = useState<Campaign>();
   const [editor, setEditor] = useState<Draft>();
+  const [delivery, setDelivery] = useState<Campaign>();
   const [timing, setTiming] = useState<Timing>(defaultTiming);
   const [baseline, setBaseline] = useState("");
   const [preview, setPreview] = useState<Preview>();
@@ -63,7 +64,7 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
   const [historyFilter, setHistoryFilter] = useState<"all" | "templates" | "scheduled" | "runs">("all");
   const [offset, setOffset] = useState(0);
   const writing = useRef(false);
-  const dirty = Boolean(editor && (JSON.stringify(editor) !== baseline || timing.mode !== "now"));
+  const dirty = Boolean(editor && JSON.stringify(editor) !== baseline || delivery);
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
   usePageError("nodera-campaigns", "Рассылки Telegram", active ? error : "");
   const load = useCallback(async () => {
@@ -98,7 +99,7 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
     const draft: Draft = value ? editable(value) : { id: crypto.randomUUID().replaceAll("-", ""), revision: 0,
       kind: "message", title: "", text: "", audience: { mode: "all", ids: [] }, questions: [], reusable: true };
     if (copy) { draft.id = crypto.randomUUID().replaceAll("-", ""); draft.revision = 0; draft.reusable = true; }
-    setEditor(draft); setBaseline(copy ? "" : JSON.stringify(draft)); setTiming(defaultTiming); setPreview(undefined); setOffset(0); setSearch("");
+    setEditor(draft); setBaseline(copy ? "" : JSON.stringify(draft)); setTiming(defaultTiming); setPreview(undefined); setDelivery(undefined); setError(""); setOffset(0); setSearch("");
   }
   function applyPreset(key: keyof typeof presets) {
     const preset = presets[key];
@@ -106,25 +107,47 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
     setEditor(old => old && ({ ...old, title: preset.title, text: preset.text, kind: key === "quality" ? "poll" : "message",
       questions: key === "quality" ? [{ kind: "choice", text: "Как работает ваше подключение?", options: ["Всё работает хорошо", "Бывают перебои", "Нужна помощь"], multiple: false }] : [] }));
   }
-  async function saveDraft() {
+  async function saveDraft(reusable = false) {
     if (!editor) return;
-    const saved = await request<Campaign>("/assistant/campaigns", { method: "POST", body: JSON.stringify(editor) });
+    const saved = await request<Campaign>("/assistant/campaigns", { method: "POST", body: JSON.stringify(reusable ? { ...editor, reusable: true } : editor) });
     const next = editable(saved); setEditor(next); setBaseline(JSON.stringify(next)); setDetail(saved); setSelection(saved.id);
     await load(); return saved;
   }
-  async function review() {
-    let schedule: Schedule | undefined;
-    if (timing.mode !== "now") {
+  function selectedSchedule(): Schedule {
+      if (timing.mode === "now") throw new Error("Выберите расписание");
       const first_at = new Date(timing.firstAt).getTime() / 1000;
       if (!Number.isFinite(first_at) || first_at <= Date.now() / 1000) throw new Error("Выберите дату и время в будущем");
       const until_at = timing.untilAt ? new Date(timing.untilAt).getTime() / 1000 : null;
       if (until_at !== null && (!Number.isFinite(until_at) || until_at <= first_at)) throw new Error("Дата окончания должна быть позже начала");
       if (timing.mode === "custom" && !timing.weekdays.length) throw new Error("Выберите дни недели");
-      schedule = { mode: timing.mode, first_at, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, until_at,
+      return { mode: timing.mode, first_at, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, until_at,
         ...(timing.mode === "custom" ? { interval_weeks: timing.intervalWeeks, weekdays: timing.weekdays } : {}) };
-    }
-    const saved = editor?.revision && JSON.stringify(editor) === baseline ? await request<Campaign>(`/assistant/campaigns/${editor.id}`) : await saveDraft();
-    if (saved) setPreview({ ...await request<Preview>(`/assistant/campaigns/${saved.id}/preview`, { method: "POST", body: JSON.stringify({ revision: saved.revision }) }), schedule });
+  }
+  async function openPreview(saved: Campaign, schedule?: Schedule) {
+    const result = await request<Preview>(`/assistant/campaigns/${saved.id}/preview`, { method: "POST", body: JSON.stringify({ revision: saved.revision }) });
+    setDetail(saved); setSelection(saved.id); setPreview({ ...result, schedule }); setDelivery(undefined); setError("");
+  }
+  async function savedDefinition(value: Campaign, reusable = false) {
+    const latest = await request<Campaign>(`/assistant/campaigns/${value.id}`, { cache: "no-store" });
+    if (latest.state === "draft" && (!reusable || latest.reusable)) return latest;
+    const definition = { ...editable(latest), reusable: latest.state === "draft" || reusable };
+    if (latest.state !== "draft") { definition.id = crypto.randomUUID().replaceAll("-", ""); definition.revision = 0; }
+    const saved = await request<Campaign>("/assistant/campaigns", { method: "POST", body: JSON.stringify(definition) });
+    await load(); return saved;
+  }
+  async function sendSaved(value: Campaign) {
+    await openPreview(await savedDefinition(value));
+  }
+  async function planSaved(value: Campaign) {
+    const saved = await savedDefinition(value, true);
+    setTiming({ ...defaultTiming, mode: "once" }); setDelivery(saved);
+  }
+  async function reviewEditor(plan = false) {
+    const saved = editor?.revision && JSON.stringify(editor) === baseline && (!plan || editor.reusable)
+      ? await request<Campaign>(`/assistant/campaigns/${editor.id}`) : await saveDraft(plan);
+    if (!saved) return;
+    if (plan) { setTiming({ ...defaultTiming, mode: "once" }); setDelivery(saved); }
+    else await openPreview(saved);
   }
   async function send() {
     if (!preview) return;
@@ -144,8 +167,21 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
   const selectedIds = new Set(editor?.audience.ids ?? []);
   const visibleRecipients = (overview?.recipients ?? []).filter(item => `${item.name} ${item.telegram_id}`.toLowerCase().includes(search.toLowerCase()));
   const chosenCount = overview?.recipients.filter(item => item.eligible && (editor?.audience.mode === "all" || editor?.audience.mode === "subscribers" && item.subscriber || selectedIds.has(item.telegram_id))).length ?? 0;
+  const recipientCount = (value: Draft) => overview?.recipients.filter(item => item.eligible && (value.audience.mode === "all" || value.audience.mode === "subscribers" && item.subscriber || value.audience.mode === "selected" && value.audience.ids.includes(item.telegram_id))).length ?? 0;
+  const unavailable = !overview?.ready ? "Отправка недоступна: включите NoderaBot и обновите Nodera." : "Нет доступных получателей. Пользователь должен запустить бота и разрешить рассылки.";
   const history = overview?.items.filter(item => item.title.toLowerCase().includes(historySearch.toLowerCase()) &&
     (historyFilter === "all" || (historyFilter === "templates" ? item.state === "draft" : historyFilter === "scheduled" ? item.schedule?.enabled : item.state !== "draft")));
+
+  const timingFields = <div className="campaignTiming">
+            <label>Когда отправлять<select aria-label={"Когда отправлять"} disabled={locked} value={timing.mode} onChange={event => { setTiming({ ...timing, mode: event.target.value as Timing["mode"] }); }}>{Object.entries(scheduleNames).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label>
+            {timing.mode !== "now" && <>
+              <label>Первая отправка<input aria-label={"Первая отправка"} type="datetime-local" required disabled={locked} value={timing.firstAt} onChange={event => setTiming({ ...timing, firstAt: event.target.value })}/><small>{Intl.DateTimeFormat().resolvedOptions().timeZone}</small></label>
+              <label>Окончание, необязательно<input aria-label={"Окончание, необязательно"} type="datetime-local" disabled={locked} value={timing.untilAt} onChange={event => setTiming({ ...timing, untilAt: event.target.value })}/></label>
+              {timing.mode === "custom" && <><label>Повторять каждые, недель<input aria-label={"Повторять каждые, недель"} type="number" min={1} max={52} required disabled={locked} value={timing.intervalWeeks} onChange={event => setTiming({ ...timing, intervalWeeks: Number(event.target.value) })}/></label>
+              <div className="campaignWeekdays" role="group" aria-label="Дни отправки">{weekdayNames.map((day, index) => <button type="button" key={day} disabled={locked} aria-pressed={timing.weekdays.includes(index)} onClick={() => setTiming({ ...timing, weekdays: timing.weekdays.includes(index) ? timing.weekdays.filter(value => value !== index) : [...timing.weekdays, index] })}>{day}</button>)}</div></>}
+              <small className="campaignScheduleHint">{timing.mode === "custom" ? "В выбранные дни, в указанное время. Первая дата задаёт начало расписания." : "Время повторений отсчитывается от первой отправки."} Аудитория проверяется при каждом запуске. Панель можно закрыть.</small>
+            </>}
+          </div>;
 
   return <section className="campaignWorkspace" hidden={!active} aria-label="Рассылки владельца">
     <header className="noderaSettings noderaBlockHead campaignToolbar"><div><h2>Сообщения пользователям</h2><span className="campaignAudienceCount">{overview ? `${overview.recipients.filter(item => item.eligible).length} доступных получателей · Telegram` : "Telegram"}</span></div>
@@ -161,13 +197,18 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
         <div className="campaignHistoryFilters" aria-label="Статус рассылок">{([['all','Все'],['templates','Заготовки'],['scheduled','По расписанию'],['runs','Запуски']] as const).map(([key,label]) => <button key={key} type="button" aria-pressed={historyFilter === key} onClick={() => setHistoryFilter(key)}>{label}</button>)}</div>
         {overview?.items.length === 0 && <p>Пока нет рассылок. Создайте уведомление или задайте пользователям вопрос.</p>}
         {Boolean(overview?.items.length) && history?.length === 0 && <p>По этим условиям рассылок нет.</p>}
-        {history?.map(item => <button type="button" key={item.id} className="campaignHistoryItem" aria-pressed={selection === item.id}
+        {history?.map(item => <div className="campaignHistoryEntry" key={item.id}><button type="button" className="campaignHistoryItem" aria-pressed={selection === item.id}
           disabled={locked || Boolean(editor)} onClick={() => { setSelection(item.id); setDetail(undefined); setOffset(0); }}>
           <strong>{item.title}</strong><span>{kindNames[item.kind]} · {campaignState(item)}</span>
-          <small>{item.schedule?.enabled && item.schedule.next_at ? `Следующая: ${date(item.schedule.next_at)}` : date(item.created_at)}{item.state !== "draft" && (item.kind === "message" ? ` · ${item.delivery_counts.sent ?? 0}/${item.recipient_count} отправлено` : ` · ${item.respondents}/${item.recipient_count} ответили`)}</small></button>)}
+          <small>{item.schedule?.enabled && item.schedule.next_at ? `Следующая: ${date(item.schedule.next_at)}` : date(item.created_at)}{item.state !== "draft" && (item.kind === "message" ? ` · ${item.delivery_counts.sent ?? 0}/${item.recipient_count} отправлено` : ` · ${item.respondents}/${item.recipient_count} ответили`)}</small></button>
+          {item.state === "draft" && <div className="campaignRowActions"><button type="button" className="primaryButton" aria-label={`Отправить сейчас: ${item.title}`} disabled={locked || Boolean(editor) || !overview?.ready || !recipientCount(item)} onClick={() => void perform(() => sendSaved(item))}>Отправить сейчас</button>
+            {!item.schedule?.enabled && <button type="button" className="ghostButton" aria-label={`Запланировать: ${item.title}`} disabled={locked || Boolean(editor) || !overview?.ready || !recipientCount(item)} onClick={() => void perform(() => planSaved(item))}>Запланировать</button>}
+            <small>{recipientCount(item)} получателей</small></div>}
+          {item.state === "draft" && (!overview?.ready || !recipientCount(item)) && <small className="campaignUnavailable">{unavailable}</small>}
+          </div>)}
       </aside>
       <div className="campaignMain" hidden={!editor && !detail}>
-        {editor ? <form className="campaignEditor" onInvalidCapture={event => { (event.target as HTMLElement).closest("details")?.setAttribute("open", ""); }} onSubmit={event => { event.preventDefault(); void perform(async () => { await saveDraft(); notify.success("Черновик сохранён"); }); }}>
+        {editor ? <form className="campaignEditor" onInvalidCapture={event => { (event.target as HTMLElement).closest("details")?.setAttribute("open", ""); }} onSubmit={event => { event.preventDefault(); void perform(async () => { const saved = await saveDraft(); if (saved) { setEditor(undefined); setBaseline(""); notify.success("Сохранено. Рассылка ещё не отправлена."); } }); }}>
           <div className="campaignSectionHeading"><h3>{editor.reusable ? "Заготовка рассылки" : editor.revision ? "Черновик" : "Новая рассылка"}</h3><span>{dirty ? "Есть изменения" : editor.revision ? "Сохранена" : "Не отправлена"}</span></div>
           {!editor.revision && <div className="campaignPresets" aria-label="Готовые заготовки"><small>Начать с заготовки</small>{Object.entries(presets).map(([key, preset]) => <button type="button" className="ghostButton" disabled={locked} key={key} onClick={() => applyPreset(key as keyof typeof presets)}>{preset.label}</button>)}</div>}
           <fieldset disabled={locked}>
@@ -197,28 +238,26 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
                 onChange={event => setEditor({ ...editor, audience: { mode: "selected", ids: event.target.checked ? [...editor.audience.ids, item.telegram_id] : editor.audience.ids.filter(id => id !== item.telegram_id) } })}/>
                 <span>{item.name}<small>{item.telegram_id}{!item.eligible && ` · ${excludedNames[item.excluded_reason]}`}</small></span></label>)}</div>{visibleRecipients.length>100 && <small>Показаны первые 100 пользователей. Уточните поиск, чтобы найти остальных.</small>}</div>}
           </fieldset>
-          <div className="campaignTiming">
-            <label>Когда отправлять<select aria-label={"Когда отправлять"} disabled={locked} value={timing.mode} onChange={event => { setTiming({ ...timing, mode: event.target.value as Timing["mode"] }); if (event.target.value !== "now") setEditor({ ...editor, reusable: true }); }}><option value="now">Сейчас</option>{Object.entries(scheduleNames).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label>
-            {timing.mode !== "now" && <>
-              <label>Первая отправка<input aria-label={"Первая отправка"} type="datetime-local" required disabled={locked} value={timing.firstAt} onChange={event => setTiming({ ...timing, firstAt: event.target.value })}/><small>{Intl.DateTimeFormat().resolvedOptions().timeZone}</small></label>
-              <label>Окончание, необязательно<input aria-label={"Окончание, необязательно"} type="datetime-local" disabled={locked} value={timing.untilAt} onChange={event => setTiming({ ...timing, untilAt: event.target.value })}/></label>
-              {timing.mode === "custom" && <><label>Повторять каждые, недель<input aria-label={"Повторять каждые, недель"} type="number" min={1} max={52} required disabled={locked} value={timing.intervalWeeks} onChange={event => setTiming({ ...timing, intervalWeeks: Number(event.target.value) })}/></label>
-              <div className="campaignWeekdays" role="group" aria-label="Дни отправки">{weekdayNames.map((day, index) => <button type="button" key={day} disabled={locked} aria-pressed={timing.weekdays.includes(index)} onClick={() => setTiming({ ...timing, weekdays: timing.weekdays.includes(index) ? timing.weekdays.filter(value => value !== index) : [...timing.weekdays, index] })}>{day}</button>)}</div></>}
-              <small className="campaignScheduleHint">{timing.mode === "custom" ? "В выбранные дни, в указанное время. Первая дата задаёт начало расписания." : "Время повторений отсчитывается от первой отправки."} Аудитория проверяется при каждом запуске. Панель можно закрыть.</small>
-            </>}
-          </div>
-          <label className="campaignCheck"><input type="checkbox" disabled={locked || timing.mode !== "now"} checked={editor.reusable ?? false} onChange={event => setEditor({ ...editor, reusable: event.target.checked })}/>Сохранить как заготовку для повторных отправок</label>
-          <footer className="campaignEditorFooter"><div className="campaignSendSummary"><strong>{chosenCount} получателей</strong><span>Сначала проверка, затем {timing.mode === "now" ? "отправка" : "сохранение расписания"}</span></div><div className="campaignActions"><button type="submit" className="ghostButton" disabled={locked}>{editor.reusable ? "Сохранить заготовку" : "Сохранить черновик"}</button>
-            <button type="button" className="primaryButton" disabled={locked || !overview?.ready || !chosenCount} onClick={event => { if (event?.currentTarget.closest('form')?.reportValidity() === false) return; void perform(review); }}>Предварительный просмотр</button>
-            <button type="button" className="ghostButton" disabled={busy} onClick={() => { setEditor(undefined); setBaseline(""); }}>{dirty ? "Отменить изменения" : "Закрыть редактор"}</button></div></footer>
+          <label className="campaignCheck"><input type="checkbox" disabled={locked} checked={editor.reusable ?? false} onChange={event => setEditor({ ...editor, reusable: event.target.checked })}/>Сохранить как заготовку для повторных отправок</label>
+          <footer className="campaignEditorFooter"><div className="campaignSendSummary"><strong>{chosenCount} получателей</strong><span>Проверка сообщения и получателей перед отправкой</span></div><div className="campaignActions">
+            <button type="button" className="primaryButton" disabled={locked || !overview?.ready || !chosenCount} onClick={event => { if (event?.currentTarget.closest('form')?.reportValidity() === false) return; void perform(() => reviewEditor()); }}>Отправить сейчас</button>
+            <button type="button" className="ghostButton" disabled={locked || !overview?.ready || !chosenCount} onClick={event => { if (event?.currentTarget.closest('form')?.reportValidity() === false) return; void perform(() => reviewEditor(true)); }}>Запланировать</button>
+            <button type="submit" className="ghostButton" disabled={locked}>{editor.reusable ? "Сохранить заготовку" : "Сохранить черновик"}</button>
+            <button type="button" className="ghostButton" disabled={busy} onClick={() => { setEditor(undefined); setBaseline(""); }}>{dirty ? "Отменить изменения" : "Закрыть редактор"}</button></div>
+            {(!overview?.ready || !chosenCount) && <p className="campaignUnavailable">{unavailable}</p>}
+          </footer>
         </form> : detail ? <article className="campaignDetail">
           <div className="campaignSectionHeading"><div><span className="campaignKind">{kindNames[detail.kind]}</span><h3>{detail.title}</h3><p>{campaignState(detail)}</p></div>
-            <div className="campaignActions">{detail.state === "draft" && !detail.schedule?.enabled && <button type="button" className="primaryButton" disabled={locked} onClick={() => begin(detail)}>{detail.reusable ? "Открыть заготовку" : "Редактировать"}</button>}
-              {detail.state !== "draft" && <button type="button" className="primaryButton" disabled={locked} onClick={() => begin(detail, true)}>Отправить снова</button>}
+            <div className="campaignActions">
+              <button type="button" className="primaryButton" disabled={locked || !overview?.ready || !recipientCount(detail)} onClick={() => void perform(() => sendSaved(detail))}>{detail.state === "draft" ? "Отправить сейчас" : "Отправить снова"}</button>
+              {!detail.schedule?.enabled && <button type="button" className="ghostButton" disabled={locked || !overview?.ready || !recipientCount(detail)} onClick={() => void perform(() => planSaved(detail))}>Запланировать</button>}
+              {detail.state === "draft" && !detail.schedule?.enabled && <button type="button" className="ghostButton" disabled={locked} onClick={() => begin(detail)}>Редактировать</button>}
               {detail.schedule?.enabled && <button type="button" className="ghostButton" disabled={locked} onClick={() => void perform(async () => { setDetail(await request<Campaign>(`/assistant/campaigns/${detail.id}/schedule`, { method: "DELETE", body: JSON.stringify({ revision: detail.revision }) })); await load(); notify.success("Расписание приостановлено"); })}>Приостановить расписание</button>}
               <button type="button" className="ghostButton" disabled={locked} onClick={() => { setDetail(undefined); setSelection(undefined); }}>К списку</button>
               {detail.state === "active" && <button type="button" className="ghostButton" disabled={locked} onClick={() => setConfirm("close")}>Завершить</button>}
               {detail.state !== "active" && <button type="button" className="ghostButton" disabled={locked} onClick={() => setConfirm("delete")}>Удалить</button>}</div></div>
+          {(!overview?.ready || !recipientCount(detail)) && <p className="campaignUnavailable">{unavailable}</p>}
+          {detail.state === "draft" && !detail.run_count && !detail.schedule?.enabled && <p className="campaignSavedState">Сохранено, ещё не отправлено. Нажмите «Отправить сейчас» или «Запланировать».</p>}
           {detail.state === "draft" ? <p>{detail.reusable ? `Заготовка · запусков: ${detail.run_count ?? 0}` : "Черновик"} · Аудитория: {detail.audience.mode === "all" ? "Все пользователи" : detail.audience.mode === "subscribers" ? "Подписчики" : `Выбранные · ${detail.audience.ids.length}`}</p> : <div className="campaignMetrics"><div><strong>{detail.recipient_count}</strong><span>Получателей</span></div><div><strong>{detail.delivery_counts.sent ?? 0}</strong><span>Отправлено</span></div>
             <div><strong>{detail.pending_steps}</strong><span>Сообщений в очереди</span></div><div><strong>{detail.respondents}</strong><span>Ответили</span></div><div><strong>{detail.completed_responses}</strong><span>Завершили опрос</span></div></div>}
           {detail.schedule && <div className="campaignScheduleCard"><strong>{scheduleNames[detail.schedule.mode]}{!detail.schedule.enabled && " · Не активно"}</strong>
@@ -240,8 +279,12 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
         </article> : <div className="campaignEmpty"><ChatIcon name="telegram"/><h3>Расскажите о важном или спросите мнение</h3><p>Выберите рассылку слева или создайте новую. Перед отправкой вы увидите текст и точное число получателей.</p></div>}
       </div>
     </div>
-    {error && <NotificationNotice id="nodera:campaign-error" title="Рассылки Telegram" message={error}/>}
-    {preview && <SettingsDialog title={preview.schedule ? "Проверить расписание" : "Проверить перед отправкой"} wide blocked={locked} dismissible={!busy} close={() => setPreview(undefined)} submit={() => void perform(send)} submitLabel={preview.schedule ? "Сохранить расписание" : `Отправить ${preview.recipients.length} пользователям`}>
+    {delivery && <SettingsDialog title="Запланировать рассылку" wide blocked={locked || !overview?.ready || !recipientCount(delivery)} dismissible={!busy} close={() => { setDelivery(undefined); setError(""); }} submitLabel="Далее: проверить расписание"
+      submit={() => void perform(async () => { const schedule = selectedSchedule(); await openPreview(await savedDefinition(delivery, true), schedule); })}>
+      <h3>{delivery.title}</h3><p>{recipientCount(delivery)} получателей · {kindNames[delivery.kind]}</p>
+      {timingFields}
+    </SettingsDialog>}
+    {preview && <SettingsDialog title={preview.schedule ? "Подтвердить расписание" : "Отправить рассылку"} wide blocked={locked} dismissible={!busy} close={() => { if (preview.schedule) setDelivery(preview.campaign); setPreview(undefined); setError(""); }} submit={() => void perform(send)} submitLabel={preview.schedule ? "Подтвердить расписание" : `Отправить сейчас · ${preview.recipients.length}`}>
       <div className="campaignPreview"><span className="campaignKind">{kindNames[preview.campaign.kind]}</span><h3>{preview.campaign.title}</h3><p className="campaignMessage">{preview.campaign.text}</p>
         {preview.campaign.questions.map((question, index) => <div className="campaignQuestion" key={index}><strong>{index + 1}. {question.text}</strong>{question.kind === "text" ? <p>Пользователь ответит текстом.</p> : <ul>{question.options.map((option, i) => <li key={i}>{option}</li>)}</ul>}{question.multiple && <small>Можно выбрать несколько вариантов.</small>}</div>)}
         {preview.campaign.kind !== "message" && <p>Ответы видит владелец панели. Вопросы анкеты придут по одному.</p>}
