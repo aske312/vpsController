@@ -79,8 +79,8 @@ export function OperationHistorySettings({ policy, confirm, busy }: {
   usePageError("history-settings", "Хранение истории операций", error, { label: "Обновить", run: policy.load });
   const conflict = Boolean(saved && draft && saved.revision !== draft.revision);
   const valid = draft && Number.isInteger(draft.max_entries) && draft.max_entries >= 100 && draft.max_entries <= 10000 && [draft.retention_days, draft.log_retention_days].every((value) => Number.isInteger(value) && value >= 1 && value <= 730) && [draft.disk_limit_mb, draft.log_disk_limit_mb].every((value) => Number.isInteger(value) && value >= 1 && value <= 1024);
-  return <section className="servicesLog servicesHistory" aria-label="Хранение истории операций">
-    <div className="operationsTitle"><p className="eyebrow">OPERATION HISTORY</p><h3>История операций</h3></div>
+  return <details className="servicesLog servicesHistory" aria-label="Хранение истории операций">
+    <summary className="operationsTitle"><p className="eyebrow">OPERATION HISTORY</p><h3>История операций</h3></summary>
     <div className="operationsBody">
     {conflict && <NotificationNotice id="history-settings:conflict" title="Хранение истории операций" message="Настройки на сервере изменились. Ваш ввод сохранён; отмените правки, чтобы принять актуальные значения." action={{ label: "Сбросить правки", disabled: saving, run: policy.reset }} />}
     <div className="servicesHistoryFields">
@@ -99,5 +99,5 @@ export function OperationHistorySettings({ policy, confirm, busy }: {
       <button type="button" className="servicePrimary ghost" disabled={saving || !saved} onClick={policy.reset}>Сбросить</button>
       <button type="button" className="servicePrimary ghost" disabled={saving} onClick={() => void policy.load()}>Обновить</button>
     </div>
-  </section>;
+  </details>;
 }

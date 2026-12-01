@@ -116,84 +116,61 @@
 .serviceActionSecondary.protected { opacity:.68; }
 .serviceActionPrimary:disabled,.serviceActionSecondary:disabled { cursor:not-allowed; opacity:.48; }
 
-.servicesOperations { min-width:0; padding:12px 16px 0; border:1px solid rgba(121,151,174,.16); border-radius:12px; background:linear-gradient(150deg,rgba(10,21,30,.92),rgba(5,13,20,.88)); }
-.servicesOperationsHead { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:0 0 10px; }
+.servicesOperations { min-width:0; padding:14px; border:1px solid rgba(121,151,174,.16); border-radius:12px; background:rgba(5,13,20,.88); }
+.servicesOperationsHead { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 2px 12px; }
 .servicesOperationsHead > div:first-child { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px; }
 .servicesOperationsHead .eyebrow { margin:0; }
 .servicesOperationsHead h2 { margin:0; color:#edf5f9; font-size:16px; }
-.servicesOperationsFacts { display:flex; gap:7px; flex-wrap:wrap; justify-content:flex-end; }
-.servicesOperationsFacts > span { display:inline-flex; align-items:center; gap:7px; min-height:26px; padding:3px 0 3px 12px; border:0; border-left:1px solid rgba(93,119,143,.18); border-radius:0; background:none; }
+.servicesOperationsFacts { display:flex; flex-wrap:wrap; gap:12px; }
+.servicesOperationsFacts > span { display:flex; align-items:center; gap:6px; }
 .servicesOperationsFacts small { color:#718797; font-size:8px; font-weight:750; letter-spacing:.09em; }
-.servicesOperationsFacts b { color:#dce9ef; font:700 10px var(--font-mono); }
-
-.servicesOperationsGrid {
-  min-width:0;
-  display:flex;
-  flex-direction:column;
-}
-.servicesMaintenance,.servicesLog { min-width:0; display:grid; grid-template-columns:150px minmax(0,1fr) auto; align-items:start; gap:12px 18px; padding:12px 0; border:0; border-top:1px solid rgba(121,151,174,.16); border-radius:0; background:none; }
-.servicesMaintenance { grid-template-columns:150px minmax(0,1fr); }
-.operationsBody { min-width:0; display:grid; gap:7px; }
-.operationsBody > :is(p,small) { margin:0; color:#839aa8; font-size:11px; line-height:1.5; }
-.servicesOperations .operationsTitle { flex-direction:column; gap:5px; align-items:flex-start; padding-top:2px; }
-.servicesOperations .opsField { display:grid; grid-template-columns:1fr; align-self:end; align-content:end; gap:5px; }
-.servicesOperations .opsField > span:first-child { font-size:9px; letter-spacing:.03em; }
-.servicesOperations .opsField.toggle { display:flex; flex-direction:column; align-items:flex-start; justify-content:flex-end; }
+.servicesOperationsFacts b { color:#dce9ef; font:600 10px var(--font-mono); }
+.servicesOperationsGrid { min-width:0; display:grid; gap:6px; }
+.servicesOperationsGrid > :is(.servicesLog,.servicesMaintenance) { min-width:0; display:block; margin:0; padding:0; border:1px solid rgba(121,151,174,.16); border-radius:7px; background:rgba(10,21,30,.4); }
+.servicesOperations .operationsTitle { display:grid; grid-template-columns:145px minmax(0,1fr) 12px; align-items:center; gap:12px; min-height:48px; margin:0; padding:10px 12px; cursor:pointer; list-style:none; }
+.servicesOperations .operationsTitle::-webkit-details-marker { display:none; }
+.servicesOperations .operationsTitle::after { content:""; width:6px; height:6px; border-right:1px solid #839aa8; border-bottom:1px solid #839aa8; transform:rotate(-45deg); justify-self:center; }
+.servicesOperations details[open] > .operationsTitle::after { transform:rotate(45deg); }
+.servicesOperations .operationsTitle:hover { background:rgba(121,151,174,.04); }
+.servicesOperations .operationsTitle .eyebrow { margin:0; color:#718797; font-size:8px; letter-spacing:.1em; }
+.servicesOperations .operationsTitle h3 { margin:0; color:#dce9ef; font-size:13px; font-weight:600; }
+.servicesOperations .operationsBody { min-width:0; display:grid; gap:10px; padding:12px; border-top:1px solid rgba(121,151,174,.12); }
+.servicesOperations :is(.operationsBody,.observabilityDetailBody,.observabilityPolicy) > :is(p,small),.servicesSettingsHint { margin:0; color:#839aa8; font-size:11px; line-height:1.5; }
+.servicesOperations :is(.servicesLogControls,.servicesHistoryFields) { min-width:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,180px)); gap:10px; align-items:end; margin:0; }
+.servicesOperations .servicesLogControls > small { grid-column:1/-1; color:#839aa8; font-size:11px; line-height:1.5; }
+.opsField { min-width:0; display:grid; gap:5px; }
+.servicesOperations .opsField { align-self:end; align-content:end; }
+.opsField > span:first-child { color:#839aa8; font-size:10px; font-weight:500; }
+.opsField > small { color:#839aa8; font-size:10px; }
+.opsField > span > small { display:block; margin-top:4px; font-size:10px; font-weight:400; }
+.opsField select,.opsField input:not([type='checkbox']) { width:100%; min-width:0; height:28px; padding:3px 7px; border-radius:5px; font-size:11px; }
+.servicesOperations .opsField.toggle { display:grid; justify-content:start; }
 .servicesOperations .opsField.toggle > .serviceToggle { min-height:28px; }
-.servicesOperations .servicesLogActions { margin:0; padding:0; border:0; align-self:start; }
-.servicesMaintenance .servicesLogActions { justify-content:flex-end; }
-.servicesHistory p { margin:0; color:#91a6b5; font-size:11px; line-height:1.5; }
-.servicesHistoryFields { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px 10px; }
-.servicesSettingsHint { color:#839aa8; font-size:11px; line-height:1.5; }
-.servicesMetrics .servicesLogControls { grid-template-columns:80px repeat(4,minmax(0,1fr)); align-items:end; }
-.servicesMetrics .servicesLogControls > small { grid-column:1/-1; }
-.operationsTitle { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; }
-.operationsTitle .eyebrow { margin:0; font-size:8px; }
-.operationsTitle h3 { margin:0; color:#edf5f9; font-size:14px; }
-.operationsTitle small { color:#718796; font-size:11px; line-height:1.4; }
-.servicesMaintenanceHead { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; }
-
-.servicesLogControls { min-width:0; display:grid; grid-template-columns:100px minmax(120px,180px); gap:6px 12px; align-items:end; }
-.opsField { min-width:0; display:grid; grid-template-columns:minmax(0,1fr) 74px; align-items:center; gap:6px; }
-.opsField > span:first-child { color:#7d92a2; font-size:9px; font-weight:750; letter-spacing:.09em; text-transform:uppercase; }
-.opsField > small { color:#6f8595; font-size:10px; }
-.opsField > span > small { display:block; margin-top:4px; color:#839aa8; font-size:11px; font-weight:400; text-transform:none; letter-spacing:normal; }
-.opsField select,.opsField input:not([type='checkbox']) { width:100%; min-width:0; height:28px; padding:3px 5px; font-size:11px; }
-.opsField.toggle { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.servicesLogControls .opsField { min-height:28px; }
-.servicesObservability .servicesLog { grid-template-columns:150px minmax(0,1fr); }
-.servicesObservability .servicesLogControls { grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); margin:0; gap:8px 12px; }
-.servicesObservability .operationsBody > button { justify-self:start; }
-.servicesObservability .ghostButton { display:inline-flex; align-items:center; justify-content:center; min-height:28px; padding:5px 9px; font-size:11px; }
-.servicesObservability .opsField { color:var(--muted); font-size:11px; }
-.servicesObservability .observabilityPolicy { border:0; padding:0; }
-.servicesObservability .opsField input { min-width:0; width:100%; }
-.servicesObservability table { width:100%; border-collapse:collapse; font-size:12px; }
-.servicesObservability th,.servicesObservability td { padding:8px; text-align:left; vertical-align:top; border-bottom:1px solid rgba(121,151,174,.16); }
-.servicesObservability details { margin-block:12px; }
-.servicesObservability summary { cursor:pointer; }
-.observabilityStats { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:8px; margin:4px 0; }
-.observabilityStats > div { padding:10px 12px; border:1px solid rgba(121,151,174,.16); border-radius:8px; }
-.observabilityStats dt { color:var(--muted); font-size:11px; }
-.observabilityStats dd { margin:4px 0 0; font:600 16px var(--technical-font); }
-.observabilityTerminalHead { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin:12px 0 6px; }
-.observabilityTerminal { max-height:26rem; min-width:0; overflow:auto; padding:12px; margin:0; border:1px solid rgba(121,151,174,.22); border-radius:8px; background:#09131d; color:#bdcdda; font:11px/1.9 var(--font-mono),monospace; white-space:pre-wrap; overflow-wrap:anywhere; tab-size:2; }
-.observabilityTerminal > div { padding:4px 0; border-bottom:1px solid rgba(121,151,174,.1); }
+.servicesOperations .servicesLogActions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:6px; margin:0; padding:0; border:0; }
+.servicesOperationsGrid > details > .servicesLogActions { padding:0 12px 12px; }
+.servicesOperations :is(.servicePrimary,.serviceDanger) { min-height:28px; max-width:100%; padding:4px 9px; border-radius:5px; font-size:10px; line-height:1.4; }
+.servicesOperations .servicesLogControls > button { justify-self:start; align-self:end; }
+.observabilityStats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:0; padding:8px 0; border-block:1px solid rgba(121,151,174,.12); }
+.observabilityStats > div { min-width:0; }
+.observabilityStats dt { color:#839aa8; font-size:10px; }
+.observabilityStats dd { margin:4px 0 0; color:#dce9ef; font:600 14px var(--font-mono); }
+.observabilityTerminalHead { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; margin:8px 0 6px; }
+.observabilityTerminalHead small { color:#839aa8; font-size:10px; }
+.observabilityTerminal { max-height:22rem; min-width:0; overflow:auto; padding:8px; margin:0; border:1px solid rgba(121,151,174,.16); border-radius:5px; background:rgba(3,10,16,.3); color:#bdcdda; font:10px/1.6 var(--font-mono),monospace; white-space:pre-wrap; overflow-wrap:anywhere; tab-size:2; }
+.observabilityTerminal > div { padding:3px 0; border-bottom:1px solid rgba(121,151,174,.1); }
 .observabilityTerminal .isError { color:#ffac9c; }
 .observabilityEmpty { color:#8195a7; }
-.observabilitySwitch { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:32px; font-size:11px; }
-.observabilitySwitch .serviceToggle { flex-shrink:0; }
-.observabilityJournal,.observabilityPolicy { border-top:1px solid rgba(121,151,174,.16); padding-top:12px; }
-.observabilityConsole,.observabilityJournal { border:1px solid rgba(121,151,174,.2); border-radius:9px; background:rgba(8,21,31,.4); padding:12px; }
-.observabilityConsole > summary,.observabilityJournal > summary { padding:3px 0; color:#c8d8e3; font-size:12px; }
-.observabilityJournal > summary small { display:inline-block; color:var(--muted); margin-left:12px; font-size:10px; }
-.observabilityConsole .observabilityTerminal { min-height:0; max-height:320px; }
-.observabilityJournal .servicesLogControls { border-top:1px solid rgba(121,151,174,.14); padding-top:12px; }
-.observabilityJournal .observabilityTerminal { min-height:220px; }
-.servicesObservability .operationsBody > p,.observabilityPolicy > p { color:var(--muted); font-size:11px; line-height:1.6; }
-.servicesObservability .opsField input { box-sizing:border-box; border:1px solid rgba(121,151,174,.22); border-radius:5px; background:rgba(6,16,24,.4); color:inherit; padding:6px 8px; }
-.servicesLogActions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:5px; margin-top:0; padding-top:6px; border-top:1px solid rgba(91,116,141,.12); }
-.servicesLogActions button,.servicesMaintenanceHead button { min-height:27px; padding:4px 8px; font-size:10px; }
+.observabilityJournal,.observabilityConsole { min-width:0; margin:0; padding:0; border:0; border-top:1px solid rgba(121,151,174,.12); border-radius:0; background:none; }
+.observabilityJournal:first-child { border-top:0; }
+.observabilityJournal > summary,.observabilityConsole > summary { display:grid; grid-template-columns:minmax(0,210px) minmax(0,1fr) 12px; gap:10px; align-items:center; list-style:none; cursor:pointer; padding:8px 0; color:#c8d8e3; font-size:11px; line-height:1.5; }
+.observabilityJournal > summary::-webkit-details-marker,.observabilityConsole > summary::-webkit-details-marker { display:none; }
+.observabilityJournal > summary::after,.observabilityConsole > summary::after { content:""; grid-column:3; width:5px; height:5px; border-right:1px solid #839aa8; border-bottom:1px solid #839aa8; transform:rotate(-45deg); }
+:is(.observabilityJournal,.observabilityConsole)[open] > summary::after { transform:rotate(45deg); }
+.observabilityJournal > summary strong { font-weight:500; }
+.observabilityJournal > summary small { margin:0; color:#839aa8; font-size:10px; font-weight:400; }
+.observabilityJournal > .servicesLogControls { margin-top:4px; }
+.observabilityDetailBody,.observabilityPolicy { display:grid; min-width:0; gap:10px; margin:4px 0 8px; padding:0; border:0; }
+.servicesOperations :is(summary,.observabilityTerminal):focus-visible { outline:2px solid var(--cyan); outline-offset:3px; }
 .serviceToggle input:focus-visible + span { outline:2px solid var(--cyan); outline-offset:3px; }
 
 .servicePrimary,.serviceDanger {
@@ -243,43 +220,30 @@
 .serviceToggle em { color:#869aa8; font:700 9px/1 var(--font-mono); font-style:normal; }
 .serviceToggle input:checked ~ em { color:#72dfbd; }
 
-.maintenanceRows { min-width:0; display:grid; grid-template-columns:1fr; gap:5px; }
-.maintenanceRow { min-width:0; display:grid; grid-template-columns:105px minmax(0,1fr); gap:5px 8px; align-items:center; padding:6px; border:1px solid rgba(91,116,141,.12); border-radius:5px; background:rgba(3,10,16,.30); }
-.maintenanceRow.enabled { border-color:rgba(74,190,155,.18); background:linear-gradient(145deg,rgba(14,53,45,.18),rgba(3,10,16,.30)); }
-.maintenanceIdentity { min-width:0; }
-.maintenanceIdentity strong { display:block; color:#edf5f9; font-size:11px; }
-.maintenanceIdentity small { display:block; margin-top:4px; color:#7e93a2; font-size:10px; line-height:1.35; }
-.maintenanceControls { min-width:0; display:grid; grid-template-columns:70px minmax(0,1fr) 90px; gap:5px; align-items:center; }
-.maintenanceControls.weekly { grid-template-columns:70px minmax(0,1fr) minmax(0,1fr) 90px; }
-.maintenanceControls .opsField { grid-template-columns:1fr; gap:2px; }
-.maintenanceControls .opsField > span:first-child { font-size:8px; }
-.maintenanceRuntime { grid-column:1 / -1; min-width:0; display:flex; flex-wrap:wrap; gap:4px 12px; }
+.maintenanceRows { min-width:0; display:grid; gap:10px; }
+.maintenanceRow { min-width:0; display:grid; grid-template-columns:145px minmax(0,1fr); gap:8px 12px; align-items:end; padding:0 0 10px; border:0; border-bottom:1px solid rgba(121,151,174,.12); background:none; }
+.maintenanceRow:last-child { padding-bottom:0; border-bottom:0; }
+.maintenanceIdentity strong { color:#c8d8e3; font-size:11px; font-weight:500; }
+.maintenanceControls,.maintenanceControls.weekly { min-width:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,180px)); gap:10px; align-items:end; }
+.maintenanceRuntime { grid-column:2; min-width:0; display:flex; flex-wrap:wrap; gap:4px 12px; }
 .maintenanceRuntime > span { min-width:0; display:flex; gap:5px; align-items:baseline; }
-.maintenanceRuntime small { color:#788e9e; font-size:8px; font-weight:750; letter-spacing:.09em; }
-.maintenanceRuntime strong { color:#91a6b5; font-size:9px; font-weight:400; overflow-wrap:anywhere; }
+.maintenanceRuntime small { color:#788e9e; font-size:8px; letter-spacing:.08em; }
+.maintenanceRuntime strong { color:#839aa8; font-size:10px; font-weight:400; overflow-wrap:anywhere; }
 
 @media (max-width:1180px) {
   .servicesRegistry { width:72%; min-width:0; }
-  .servicesMaintenance,.servicesLog { grid-template-columns:125px minmax(0,1fr); gap:10px 14px; }
-  .servicesLog > .servicesLogActions { grid-column:2; justify-content:flex-end; }
-  .servicesMetrics .servicesLogControls { grid-template-columns:repeat(3,minmax(0,1fr)); }
-  .servicesHistoryFields { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .servicesLogActions { margin-top:0; }
 }
-
 @media (max-width:860px) {
   .servicesRegistry { width:100%; }
   .servicesRegistryColumns { display:none; }
   .serviceRow { grid-template-columns:1fr; gap:8px; }
   .serviceActions { justify-content:flex-start; }
   .serviceRuntime small { white-space:normal; }
-  .servicesOperationsHead,.servicesMaintenanceHead { flex-direction:column; align-items:flex-start; }
-  .servicesOperations .servicesLogControls { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .servicesOperationsHead { flex-wrap:wrap; }
+  .servicesOperations :is(.servicesLogControls,.servicesHistoryFields),.maintenanceControls,.maintenanceControls.weekly { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .maintenanceRow { grid-template-columns:1fr; }
-  .maintenanceControls,.maintenanceControls.weekly { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .maintenanceRuntime { grid-column:auto; }
+  .maintenanceRuntime { grid-column:1; }
 }
-
 @media (max-width:620px) {
   .nodeStatusLine { grid-template-columns:auto auto 1fr; }
   .nodeStatusLine > span { grid-column:2 / -1; white-space:normal; }
@@ -289,12 +253,17 @@
   .servicesManagedHead { padding-inline:14px; }
   .servicesRegistry { padding:7px; }
   .serviceActions { flex-wrap:wrap; }
-  .servicesOperations { padding:12px 14px 0; }
-  .servicesMaintenance,.servicesLog { grid-template-columns:minmax(0,1fr); gap:10px; }
-  .servicesOperations .operationsTitle { flex-direction:row; align-items:baseline; gap:5px 10px; }
-  .servicesLog > .servicesLogActions { grid-column:1; justify-content:flex-start; }
-  .servicesHistoryFields,.servicesOperations .servicesLogControls { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .servicesLogActions { justify-content:flex-start; }
-  .maintenanceControls,.maintenanceControls.weekly { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .servicesOperations { padding:10px; }
+  .servicesOperations .operationsTitle { grid-template-columns:minmax(0,1fr) 12px; gap:4px 10px; }
+  .servicesOperations .operationsTitle .eyebrow { grid-column:1; }
+  .servicesOperations .operationsTitle h3 { grid-column:1; }
+  .servicesOperations .operationsTitle::after { grid-column:2; grid-row:1/3; }
+  .observabilityJournal > summary,.observabilityConsole > summary { grid-template-columns:minmax(0,1fr) 12px; gap:3px 8px; }
+  .observabilityJournal > summary strong { grid-column:1; }
+  .observabilityJournal > summary small { grid-column:1; grid-row:2; }
+  .observabilityJournal > summary::after,.observabilityConsole > summary::after { grid-column:2; grid-row:1; }
+  .observabilityStats { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
-@media (max-width:700px) { .servicesObservability .servicesLog { grid-template-columns:minmax(0,1fr); }.servicesObservability .servicesLogControls { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:360px) {
+  .servicesOperations :is(.servicesLogControls,.servicesHistoryFields),.maintenanceControls,.maintenanceControls.weekly { grid-template-columns:minmax(0,1fr); }
+}
