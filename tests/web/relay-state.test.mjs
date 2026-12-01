@@ -14,6 +14,11 @@ test('disabled data plane and exact activation recovery preserve the host contra
   const disabled = {...status,hosts:[{...host,enabled:false,routes:[route]}]};
   assert.equal(relaySnapshot(disabled).hosts[0].routes[0].state,'disabled');
   assert.equal(relaySnapshot(disabled).hosts[0].enabled,false);
+  const offline = {...disabled,hosts:[host,{...disabled.hosts[0],id:'f'.repeat(32),state:'unknown',routes:[{...route,host_id:'f'.repeat(32)}]}]};
+  assert.equal(relaySnapshot(offline).hosts.length,2);
+  assert.equal(relaySnapshot(offline).hosts[1].routes[0].state,'disabled');
+  assert.throws(()=>relaySnapshot({...offline,hosts:[{...offline.hosts[1],enabled:true}]}));
+  assert.throws(()=>relaySnapshot({...offline,hosts:[{...offline.hosts[1],routes:[{...offline.hosts[1].routes[0],state:'listening'}]}]}));
   const pending = {...disabled,pending:true,recovery:{action:'activation',enabled:false,host_id:host.id,operation_id:'e'.repeat(32),error:'response_unknown'}};
   assert.equal(relaySnapshot(pending).recovery.action,'activation');
   assert.throws(()=>relaySnapshot({...pending,recovery:{...pending.recovery,enabled:'false'}}));

@@ -119,7 +119,7 @@ export function relaySnapshot(value: unknown): RelayStatus {
       if (!object(route) || typeof route.id !== "string" || !/^pro-[0-9a-f]{32}$/.test(route.id) || routeIds.has(route.id) || route.host_id !== host.id
         || !["tcp", "udp"].includes(String(route.transport)) || !integer(route.listen_port, 20000, 20999) || !integer(route.target_port, 1, 65535) || typeof route.target_ip !== "string"
         || !["listening", "failed", "missing", "drift", "unknown", "disabled"].includes(String(route.state)) || route.target_verified !== false
-        || host.state === "unknown" && route.state !== "unknown") return invalid();
+        || host.state === "unknown" && route.state !== "unknown" && !(host.enabled === false && route.state === "disabled")) return invalid();
       for (const key of ["sent_bytes", "received_bytes", "sessions", "errors"]) if (route[key] !== undefined && !integer(route[key])) return invalid();
       if (route.auth !== undefined && (!object(route.auth) || Object.keys(route.auth).some(key => !["type", "username", "credential_id"].includes(key)) || route.auth.type !== "tls-connect"
         || typeof route.auth.username !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(route.auth.username)
