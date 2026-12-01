@@ -204,7 +204,7 @@ class ConversationTests(unittest.TestCase):
             sent=asyncio.Queue();stage=0
             settings={**self.settings,'control_token':'synthetic','modules':{'nodera-bot':True,'ai-agent':True}}
             async def identify(settings,sender):
-                bot.access_details.set({'permissions':['chat','memory'],'products':[],'sections':{},'support_dialog':support.pending_dialog(api,settings,'22')})
+                bot.access_details.set({'permissions':['chat','memory','support_create','support_reply','support_attachments'],'products':[],'sections':{},'support_dialog':support.pending_dialog(api,settings,'22')})
                 bot.profile_state.set('done')
                 return True
             async def gateway_request(request):

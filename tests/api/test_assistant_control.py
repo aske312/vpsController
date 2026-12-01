@@ -123,6 +123,8 @@ class AssistantTests(unittest.TestCase):
         extension = control.directory(api) / 'ai-agent' / (saved['revision'] + '.nodera.json')
         value = json.loads(extension.read_text(encoding='utf-8'))
         value['role_policy_version'] = 2
+        for name in roles.ROLES:
+            value['role_permissions'][name] = [key for key in value['role_permissions'][name] if key not in roles.NEW_PERMISSIONS]
         for name in ('owner', 'administrator'):
             value['role_permissions'][name].remove('terminal_read')
         control.operations.atomic_json(extension, value)

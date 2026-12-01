@@ -14,10 +14,11 @@ from pydantic import BaseModel, Field, StrictBool
 import assistant_contacts as contacts
 import assistant_control as control
 import assistant_privacy as privacy
+import assistant_roles as roles
 from assistant_campaigns import scope
 
 STATES = {'new': 'Новая', 'in_progress': 'В работе', 'resolved': 'Решена'}
-MIN_BOT_VERSION = (1, 25, 11)
+MIN_BOT_VERSION = (1, 25, 12)
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_TICKET_FILES = 50
 
@@ -84,6 +85,7 @@ def database(api):
             attachment_count INTEGER NOT NULL DEFAULT 0);
           CREATE INDEX IF NOT EXISTS support_messages ON messages(ticket,seq);
           CREATE INDEX IF NOT EXISTS support_message_reply ON messages(telegram_id) WHERE telegram_id IS NOT NULL;
+          CREATE TABLE IF NOT EXISTS operator_actions (id TEXT PRIMARY KEY, ticket TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL);
         ''')
         db.execute('PRAGMA max_page_count=' + str(128 * 1024 * 1024 // db.execute('PRAGMA page_size').fetchone()[0]))
         if not (control.directory(api) / '.privacy-key').exists() and any(
@@ -131,6 +133,14 @@ def ready(settings):
                 and control.version_at_least(control.runtime_directory('nodera-bot') / 'version', MIN_BOT_VERSION))
 
 
+def allowed(settings, actor):
+    return bool(roles.effective(settings,actor) & {'support_create','support_reply'})
+
+
+def require_access(settings, actor):
+    if not allowed(settings,actor):raise HTTPException(403,'Техподдержка недоступна для вашей роли')
+
+
 def get_ticket(db, settings, identity, actor=None):
     row=db.execute('SELECT * FROM tickets WHERE id=? AND bot=?',(identity,scope(settings))).fetchone()
     if not row or actor is not None and row['actor']!=actor: raise HTTPException(404,'Заявка не найдена')
@@ -153,13 +163,13 @@ def message_public(api, row):
             'attachments':[{key:file[key] for key in ('name','size','mime')} for file in content.get('attachments',[])]}
 
 
-def thread(api, identity, before=0):
+def thread(api, identity, before=0, limit=50):
     settings=control.read(api)
     with database(api) as db:
         row=get_ticket(db,settings,identity);ensure_initial(api,db,row)
         clause=' AND seq<?' if before else ''
         params=(identity,before) if before else (identity,)
-        messages=db.execute('SELECT * FROM messages WHERE ticket=?'+clause+' ORDER BY seq DESC LIMIT 50',params).fetchall()
+        messages=db.execute('SELECT * FROM messages WHERE ticket=?'+clause+' ORDER BY seq DESC LIMIT ?',(*params,limit)).fetchall()
         oldest=messages[-1]['seq'] if messages else 0
         has_older=bool(oldest and db.execute('SELECT 1 FROM messages WHERE ticket=? AND seq<?',(identity,oldest)).fetchone())
         return {**public(api,row),'messages':[message_public(api,item) for item in reversed(messages)],
@@ -191,6 +201,7 @@ def reply(api, identity, payload):
         if row['status']=='resolved': raise HTTPException(409,'Возобновите заявку перед ответом')
         if not ready(settings): raise HTTPException(409,'Включите NoderaBot и обновите Nodera для переписки')
         contacts.require_unblocked(api,settings,row['actor'])
+        require_access(settings,row['actor'])
         ensure_initial(api,db,row)
         if db.execute('SELECT COUNT(*) FROM messages WHERE ticket=?',(identity,)).fetchone()[0]>=1000:
             raise HTTPException(409,'Достигнут лимит сообщений. Создайте новую заявку')
@@ -226,13 +237,19 @@ def overview(api, status='', search='', offset=0):
         return {'items': items, 'total': total, 'counts': counts, 'bot_ready': ready(settings),'max_file_bytes':MAX_FILE_BYTES}
 
 
-def update(api, identity, payload):
+def update(api, identity, payload, operation_id=None):
     settings = control.read(api)
     with database(api) as db:
         row = db.execute('SELECT * FROM tickets WHERE bot=? AND id=?', (scope(settings), identity)).fetchone()
         if not row: raise HTTPException(404, 'Заявка не найдена')
+        if operation_id:
+            previous=db.execute('SELECT * FROM operator_actions WHERE id=?',(operation_id,)).fetchone()
+            if previous:
+                if (previous['ticket'],previous['status'],previous['revision'])!=(identity,payload.status,payload.revision):raise HTTPException(409,'ID операции уже использован')
+                return public(api,row)
         if row['revision'] != payload.revision: raise HTTPException(409, 'Заявка изменена. Обновите список и повторите.')
         db.execute('UPDATE tickets SET status=?,revision=revision+1,updated=? WHERE id=?', (payload.status, time.time(), identity))
+        if operation_id:db.execute('INSERT INTO operator_actions VALUES(?,?,?,?)',(operation_id,identity,payload.status,payload.revision))
         return public(api, db.execute('SELECT * FROM tickets WHERE id=?', (identity,)).fetchone())
 
 
@@ -252,14 +269,13 @@ def _dialog(api, settings, actor, text, request_id, attachments=None, reply_to=0
     bot = scope(settings)
     if not bot: raise HTTPException(409, 'Telegram-бот не настроен')
     text = text.strip()
+    cancel=bool(re.fullmatch(r'/support(?:@\w+)?\s+cancel',text,re.IGNORECASE))
+    if not cancel:require_access(settings,actor)
     files=[Attachment.model_validate(file).model_dump() for file in attachments or []]
+    if files:roles.require(settings,actor,'support_attachments')
     if len(files)>4: raise HTTPException(422,'До 4 файлов за одно сообщение')
     fingerprint = hashlib.sha256(json.dumps({'text':text,'files':files,'reply_to':reply_to,'ticket_hint':ticket_hint},sort_keys=True).encode()).hexdigest()
     with database(api) as db:
-        receipt = db.execute('SELECT * FROM receipts WHERE bot=? AND actor=? AND request=?', (bot, actor, request_id)).fetchone()
-        if receipt:
-            if receipt['fingerprint'] != fingerprint: raise HTTPException(409, 'ID сообщения уже использован')
-            return unseal(api, 'receipt/' + bot + '/' + actor + '/' + request_id, receipt['content'])
         draft = db.execute('SELECT * FROM drafts WHERE bot=? AND actor=? AND expires>?', (bot, actor, time.time())).fetchone()
         conversation=db.execute('SELECT * FROM conversations WHERE bot=? AND actor=? AND expires>?',(bot,actor,time.time())).fetchone()
         target=None
@@ -275,7 +291,15 @@ def _dialog(api, settings, actor, text, request_id, attachments=None, reply_to=0
         command = parts[0].split('@')[0].lower() if parts else ''
         action = parts[1] if command == '/support' and len(parts) > 1 else ''
         nonce = parts[2] if len(parts) > 2 else ''
-        buttons = [[button('Новая заявка', '/support new')], [button('Главное меню', '/menu')]]
+        if command=='/support' and action in ('new','send','edit') or command!='/support' and draft and not target:
+            roles.require(settings,actor,'support_create')
+        if command!='/support' and target and (text or files):roles.require(settings,actor,'support_reply')
+        receipt = db.execute('SELECT * FROM receipts WHERE bot=? AND actor=? AND request=?', (bot, actor, request_id)).fetchone()
+        if receipt:
+            if receipt['fingerprint'] != fingerprint: raise HTTPException(409, 'ID сообщения уже использован')
+            return unseal(api, 'receipt/' + bot + '/' + actor + '/' + request_id, receipt['content'])
+        can_create=roles.allows(settings,actor,'support_create');can_reply=roles.allows(settings,actor,'support_reply')
+        buttons = ([[button('Новая заявка', '/support new')]] if can_create else [])+[[button('Главное меню', '/menu')]]
         if command == '/support' and action == 'new':
             db.execute('DELETE FROM conversations WHERE bot=? AND actor=?',(bot,actor))
             profile = contacts.profile(api, settings, actor)
@@ -285,13 +309,16 @@ def _dialog(api, settings, actor, text, request_id, attachments=None, reply_to=0
                 contacts.save_profile(api, settings, actor, profile)
             token = uuid.uuid4().hex
             db.execute('INSERT OR REPLACE INTO drafts VALUES(?,?,?,?,?)', (bot, actor, token, seal(api, token, {'text': ''}), time.time() + 1800))
-            output = {'text': 'Новая заявка в техподдержку\nОпишите проблему: что произошло, на каком устройстве и когда. До 3000 символов. Можно прикрепить скриншоты и документы до 10 МБ каждый, до 4 файлов за сообщение. Не отправляйте пароли и ключи доступа.\n\nПосле этого можно проверить заявку и подтвердить отправку.',
+            attachments_hint=' Можно прикрепить скриншоты и документы до 10 МБ каждый, до 4 файлов за сообщение.' if roles.allows(settings,actor,'support_attachments') else ' Вложения недоступны для вашей роли.'
+            output = {'text': 'Новая заявка в техподдержку\nОпишите проблему: что произошло, на каком устройстве и когда. До 3000 символов.'+attachments_hint+' Не отправляйте пароли и ключи доступа.\n\nПосле этого можно проверить заявку и подтвердить отправку.',
                       'buttons': [[button('Отмена', '/support cancel')]]}
         elif command == '/support' and action == 'open':
             row=get_ticket(db,settings,nonce,actor)
             db.execute('DELETE FROM drafts WHERE bot=? AND actor=?',(bot,actor))
-            db.execute('INSERT OR REPLACE INTO conversations VALUES(?,?,?,?)',(bot,actor,row['id'],time.time()+1800))
-            output={'text':'Заявка №'+row['id'][:8]+' · '+STATES[row['status']]+'\nОтправьте сообщение оператору, скриншот или документ до 10 МБ. Ваши сообщения будут добавлены к этой заявке. Для выхода — /support cancel.',
+            db.execute('DELETE FROM conversations WHERE bot=? AND actor=?',(bot,actor))
+            if can_reply:db.execute('INSERT INTO conversations VALUES(?,?,?,?)',(bot,actor,row['id'],time.time()+1800))
+            hint=('\nОтправьте сообщение оператору'+(' или файл до 10 МБ' if roles.allows(settings,actor,'support_attachments') else '')+'. Ваши сообщения будут добавлены к этой заявке. Для выхода — /support cancel.') if can_reply else '\nПереписка по заявке недоступна для вашей роли. Ответ оператора придёт в Telegram.'
+            output={'text':'Заявка №'+row['id'][:8]+' · '+STATES[row['status']]+hint,
                     'buttons':[[button('К списку заявок','/support')],[button('Главное меню','/menu')]]}
         elif command == '/support' and action == 'cancel':
             db.execute('DELETE FROM drafts WHERE bot=? AND actor=?', (bot, actor))
@@ -304,6 +331,7 @@ def _dialog(api, settings, actor, text, request_id, attachments=None, reply_to=0
                 output = {'text': 'Пришлите новый текст заявки одним сообщением.', 'buttons': [[button('Отмена', '/support cancel')]]}
             else:
                 content = unseal(api, draft['nonce'], draft['content'])
+                if content.get('attachments'):roles.require(settings,actor,'support_attachments')
                 if not content['text']: raise HTTPException(422, 'Сначала опишите проблему')
                 if db.execute("SELECT COUNT(*) FROM tickets WHERE bot=? AND actor=? AND status!='resolved'", (bot, actor)).fetchone()[0] >= 10:
                     raise HTTPException(409, 'У вас уже 10 открытых заявок. Дождитесь их обработки.')
@@ -317,7 +345,7 @@ def _dialog(api, settings, actor, text, request_id, attachments=None, reply_to=0
                 db.execute('INSERT INTO tickets VALUES(?,?,?,?,?,?,?,?)', (identity, bot, actor, seal(api, identity, content), 'new', 1, now, now))
                 ensure_initial(api,db,db.execute('SELECT * FROM tickets WHERE id=?',(identity,)).fetchone())
                 db.execute('DELETE FROM drafts WHERE bot=? AND actor=?', (bot, actor))
-                output = {'text': 'Заявка №' + identity[:8] + ' принята. Оператор увидит её в Nodera. Ответ придёт сюда. Можно продолжить переписку через эту заявку.', 'buttons': [[button('Открыть заявку №'+identity[:8],'/support open '+identity)],*buttons]}
+                output = {'text': 'Заявка №' + identity[:8] + ' принята. Оператор увидит её в Nodera. Ответ придёт сюда.'+(' Можно продолжить переписку через эту заявку.' if can_reply else ''), 'buttons': [[button('Открыть заявку №'+identity[:8],'/support open '+identity)],*buttons]}
         elif command == '/support':
             db.execute('DELETE FROM drafts WHERE bot=? AND actor=?', (bot, actor))
             db.execute('DELETE FROM conversations WHERE bot=? AND actor=?',(bot,actor))

@@ -234,6 +234,9 @@ def execute(api, actor, prompt, *, source='bot'):
         if command == '/operation' and not roles.allows(settings, actor, 'server_read') and args != [pending.get('operation_id')]:
             raise HTTPException(403, 'Доступен только результат собственной операции')
         if pending.get('kind') == 'roles': roles.require(settings, actor, 'roles_manage')
+        elif pending.get('kind') == 'nodera':
+            import assistant_nodera
+            assistant_nodera.authorize(settings,actor,pending['tool'],assistant_nodera.Request.model_validate(pending['request']))
         elif pending.get('kind') == 'telegram': roles.require(settings, actor, 'telegram_read')
         elif pending.get('kind') == 'mihomo':
             if command == '/confirm':
@@ -343,7 +346,7 @@ def execute(api, actor, prompt, *, source='bot'):
             if not existing and (time.time() > record['expires'] or control._read(api)['revision'] != record['revision']):
                 path.unlink()
                 raise HTTPException(409, 'Подтверждение истекло или права изменились. Отправьте /service заново')
-            if not existing and record.get('kind') not in ('mihomo', 'roles', 'observability', 'telegram', 'diagnostic_rules', 'diagnostic_probe', 'relay'):
+            if not existing and record.get('kind') not in ('mihomo', 'roles', 'observability', 'telegram', 'diagnostic_rules', 'diagnostic_probe', 'relay', 'nodera'):
                 definition = api.managed_services().get(record['service'], {})
                 if record['action'] not in controls(record['service'], definition):
                     path.unlink()
@@ -355,6 +358,9 @@ def execute(api, actor, prompt, *, source='bot'):
         # Use the panel's durable, idempotent service worker and admission lock.
         # Never hold the file lock across admission, which acquires it itself.
         try:
+            if record.get('kind') == 'nodera':
+                import assistant_nodera
+                return assistant_nodera.confirm(api,actor,record)
             if record.get('kind') == 'relay':
                 import assistant_relay
                 return assistant_relay.confirm(api, actor, record)

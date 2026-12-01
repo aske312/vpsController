@@ -76,7 +76,7 @@ def telegram_chunks(text):
         chunks.append(current + ''.join('</' + name + '>' for name, _ in reversed(stack)))
     return chunks
 
-PUBLIC_COMMANDS = [('start', 'Начать знакомство'), ('myprofile', 'Мой профиль Nodera'), ('setup', 'Заполнить профиль'), ('id', 'Мой Telegram ID'), ('notifications', 'Уведомления владельца'), ('support', 'Техподдержка и мои заявки')]
+PUBLIC_COMMANDS = [('start', 'Начать знакомство'), ('myprofile', 'Мой профиль Nodera'), ('setup', 'Заполнить профиль'), ('id', 'Мой Telegram ID')]
 MEMBER_COMMANDS = [('menu', 'Открыть меню'), ('help', 'Справка')] + PUBLIC_COMMANDS
 SUBSCRIPTION_COMMANDS = MEMBER_COMMANDS + [('subscription', 'Моя подписка'),
     ('devices', 'Устройства подписки'), ('connect', 'Как подключиться')]
@@ -179,6 +179,13 @@ def support_ticket_reply(settings, message):
 async def support_reply(settings, sender, prompt, messages=None, context=None, in_dialog=None):
     limit=10*1024*1024
     files=[]
+    detail=access_details.get() or {};grants=set(detail.get('permissions',[]))
+    if detail and not grants & {'support_create','support_reply'}:
+        command_view.set({'buttons':[[{'text':'Главное меню','command':'/menu'}]]})
+        return 'Техподдержка недоступна для вашей роли.'
+    if detail and messages and 'support_attachments' not in grants:
+        command_view.set({'buttons':[[{'text':'К заявкам','command':'/support'}]]})
+        return 'Вложения в заявки недоступны для вашей роли. Отправьте текстовое сообщение.'
     try:
         if len(messages or [])>4:raise AttachmentError('Пришлите до 4 файлов за сообщение, до 10 МБ каждый.')
         for message in messages or []:
@@ -693,6 +700,8 @@ def available_commands():
     if sections.get('ai'): candidates += CHAT_COMMANDS[len(MEMBER_COMMANDS):]
     if sections.get('server'): candidates += [(key,label) for key,label in ADMIN_COMMANDS if key in ('status','services','network','security','diagnostics','logs')]
     if sections.get('admin'): candidates += [('admin','Администрирование')]
+    if grants & {'support_create','support_reply'}:items.append(('support','Техподдержка и мои заявки'))
+    if 'campaign_receive' in grants:items.append(('notifications','Настройки рассылок'))
     items += [(key,label) for key,label in candidates if COMMAND_GRANTS.get(key) in grants]
     return list(dict(items).items())
 
@@ -706,6 +715,8 @@ async def scoped_reply(settings, sender, prompt, access):
     detail = access_details.get(); sections=detail.get('sections', {}); grants=set(detail.get('permissions', []))
     command=prompt.split()[0].split('@')[0].lower()
     if command == '/support':
+        if not grants & {'support_create','support_reply'} and not re.fullmatch(r'/support(?:@\w+)?\s+cancel',prompt,re.IGNORECASE):
+            return 'Техподдержка недоступна для вашей роли.'
         return await server_command(settings, sender['id'], prompt)
     if detail.get('support_dialog') and command.startswith('/'):
         await server_command(settings, sender['id'], '/support cancel'); command_view.set(None)
@@ -890,7 +901,8 @@ def inline_keyboard_content(answer, prompt, access, actions):
                 if row: rows.append(row)
         elif section=='admin' and sections.get('admin'): rows.append([button('Подписки','/admin list'),button('Создать','/admin create')] if 'subscriptions_create' in grants else [button('Подписки','/admin list')])
         elif not section:
-            rows.append([button('Техподдержка', '/support')])
+            if grants & {'support_create','support_reply'}:rows.append([button('Техподдержка', '/support')])
+            if 'campaign_receive' in grants:rows.append([button('Рассылки', '/notifications')])
             for key,label in [('subscription','Подписка'),('ai','ИИ-ассистент'),('telegram','Telegram API'),('server','Контроль VPS'),('admin','Админ')]:
                 if sections.get(key): rows.append([button(label, '/subscription' if key=='subscription' else '/telegram' if key=='telegram' else '/menu '+key)])
             if sections.get('subscription_setup'): rows.append([button('Оформить подписку','/subscription')])

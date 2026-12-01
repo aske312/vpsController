@@ -15,6 +15,17 @@ runner = fixtures.runner
 
 
 class ScopeTests(unittest.TestCase):
+    def test_operator_can_read_support_without_infrastructure_or_cross_scope_access(self):
+        value=control.read(api)
+        value['accounts'][0].update(role='moderator',products=['assistant'],permission_overrides={'support_read':True})
+        control.store(api,value)
+        response=self.tool('nodera_support','vps-controller-mcp',actor='11',body={'action':'list'})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()['items'],[])
+        self.assertEqual(self.tool('vps_overview','vps-controller-mcp',actor='11').status_code,403)
+        self.assertEqual(self.tool('nodera_support','mihomo-mcp',actor='11',body={'action':'list'}).status_code,403)
+        self.assertEqual(self.tool('nodera_campaigns','vps-controller-mcp',actor='11',body={'action':'list'}).status_code,403)
+
     payload = fixtures.AssistantTests.payload
     save = fixtures.AssistantTests.save
 

@@ -84,7 +84,7 @@ def _deliver(api):
         if not closing:
             profile=contacts.profile(api,settings,str(delivery['recipient']))
             contacted=profile.get('snapshot',{}).get('seen_at') or any(item['telegram_id']==delivery['recipient'] for item in contacts.observed(api,settings))
-            if not contacted or profile.get('blocked') or profile.get('notices_disabled'):
+            if not contacted or profile.get('blocked') or profile.get('notices_disabled') or not campaigns.allowed(settings,delivery['recipient'],row['kind']):
                 db.execute("UPDATE deliveries SET state='skipped' WHERE campaign=? AND recipient=? AND state='pending'",(row['id'],delivery['recipient']))
                 return
         column='close_state' if closing else 'state'
@@ -109,7 +109,8 @@ def _deliver(api):
                 (result['message_id'],result.get('poll_id'),row['id'],delivery['recipient'],delivery['step']))
             fresh=campaigns.get_row(db,row['id'],settings)
             profile=contacts.profile(api,settings,str(delivery['recipient']))
-            opted_out=profile.get('notices_disabled') or profile.get('blocked')
+            current_settings=control.read(api)
+            opted_out=profile.get('notices_disabled') or profile.get('blocked') or campaigns.scope(current_settings)!=bot or not campaigns.allowed(current_settings,delivery['recipient'],fresh['kind'])
             if (fresh['state']=='closed' or opted_out) and result.get('poll_id'):
                 db.execute("UPDATE deliveries SET close_state='pending' WHERE campaign=? AND recipient=? AND step=?",(row['id'],delivery['recipient'],delivery['step']))
             if delivery['step']==-1 and not opted_out:campaigns.enqueue_next(api,db,fresh,delivery['recipient'],0)

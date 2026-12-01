@@ -14,7 +14,7 @@ type Draft = { id: string; revision: number; kind: "message" | "poll" | "survey"
 type Schedule = { mode: "once" | "daily" | "weekly" | "custom"; first_at: number; timezone: string; interval_weeks?: number; weekdays?: number[]; until_at?: number | null };
 type Timing = { mode: "now" | Schedule["mode"]; firstAt: string; intervalWeeks: number; weekdays: number[]; untilAt: string };
 const defaultTiming: Timing = { mode: "now", firstAt: "", intervalWeeks: 1, weekdays: [0, 1, 2, 3, 4], untilAt: "" };
-type Recipient = { telegram_id: number; name: string; role: string; subscriber: boolean; eligible: boolean; excluded_reason: string };
+type Recipient = { telegram_id: number; name: string; role: string; subscriber: boolean; eligible: boolean; excluded_reason: string; can_respond?: boolean };
 type Counts = Partial<Record<"pending" | "sending" | "sent" | "failed" | "unknown" | "cancelled" | "skipped", number>>;
 type Run = { id: string; state: "draft" | "active" | "completed" | "closed"; created_at: number; recipient_count: number; delivery_counts: Counts; pending_steps: number };
 type Campaign = Draft & { state: "draft" | "active" | "completed" | "closed"; created_at: number; updated_at: number;
@@ -34,7 +34,7 @@ const kindNames = { message: "Уведомление", poll: "Голосован
 const stateNames = { draft: "Черновик", active: "Запущена", completed: "Отправка завершена", closed: "Завершена владельцем" };
 const deliveryNames: Record<string, string> = { pending: "В очереди", sending: "Отправляется", sent: "Отправлено", failed: "Ошибка отправки",
   unknown: "Результат неизвестен", cancelled: "Отменено", skipped: "Получатель недоступен" };
-const excludedNames: Record<string, string> = { blocked: "Заблокирован", muted: "Отключил рассылки", not_started: "Не запускал бота" };
+const excludedNames: Record<string, string> = { blocked: "Заблокирован", muted: "Отключил рассылки", not_started: "Не запускал бота", guest: "Гость: рассылки недоступны", permission_denied: "Нет права получать рассылки", responses_disabled: "Нет права участвовать в опросах" };
 const newQuestion = (): Question => ({ kind: "choice", text: "", options: ["", ""], multiple: false });
 const editable = (value: Draft): Draft => ({ id: value.id, revision: value.revision, kind: value.kind, title: value.title, text: value.text,
   audience: value.audience, questions: value.questions, reusable: value.reusable ?? false });
@@ -206,9 +206,9 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
   const viewingResult = Boolean(detail?.source_id || originalResult);
   const names = new Map(overview?.recipients.map(item => [item.telegram_id, item.name]));
   const selectedIds = new Set(editor?.audience.ids ?? []);
-  const visibleRecipients = (overview?.recipients ?? []).filter(item => `${item.name} ${item.telegram_id}`.toLowerCase().includes(search.toLowerCase()));
-  const chosenCount = overview?.recipients.filter(item => item.eligible && (editor?.audience.mode === "all" || editor?.audience.mode === "subscribers" && item.subscriber || selectedIds.has(item.telegram_id))).length ?? 0;
-  const recipientCount = (value: Draft) => overview?.recipients.filter(item => item.eligible && (value.audience.mode === "all" || value.audience.mode === "subscribers" && item.subscriber || value.audience.mode === "selected" && value.audience.ids.includes(item.telegram_id))).length ?? 0;
+  const visibleRecipients = (overview?.recipients ?? []).map(item => item.eligible && editor?.kind !== "message" && item.can_respond === false ? { ...item, eligible: false, excluded_reason: "responses_disabled" } : item).filter(item => `${item.name} ${item.telegram_id}`.toLowerCase().includes(search.toLowerCase()));
+  const chosenCount = overview?.recipients.filter(item => item.eligible && (editor?.kind === "message" || item.can_respond !== false) && (editor?.audience.mode === "all" || editor?.audience.mode === "subscribers" && item.subscriber || selectedIds.has(item.telegram_id))).length ?? 0;
+  const recipientCount = (value: Draft) => overview?.recipients.filter(item => item.eligible && (value.kind === "message" || item.can_respond !== false) && (value.audience.mode === "all" || value.audience.mode === "subscribers" && item.subscriber || value.audience.mode === "selected" && value.audience.ids.includes(item.telegram_id))).length ?? 0;
   const unavailable = !overview?.ready ? "Отправка недоступна: включите NoderaBot и обновите Nodera." : "Нет доступных получателей. Пользователь должен запустить бота и разрешить рассылки.";
   const history = overview?.items.filter(item => !item.source_id && item.title.toLowerCase().includes(historySearch.toLowerCase()) &&
     (historyFilter === "all" || (historyFilter === "templates" ? item.state === "draft" : historyFilter === "scheduled" ? item.schedule?.enabled : Boolean(item.latest_run || item.run_count || item.state !== "draft"))));

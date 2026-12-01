@@ -32,7 +32,7 @@ class CampaignReadinessTests(unittest.TestCase):
             root=Path(directory);env=types.SimpleNamespace(DATA_DIR=root)
             settings={'bot_token':'123456:synthetic','modules':{'nodera-bot':True},'accounts':[]}
             with patch.object(control,'read',return_value=settings),patch.object(control,'runtime_directory',return_value=root),patch.object(control,'runtime_ready',return_value=True):
-                for version,expected in [('1.25.8',False),('1.25.9',True),('1.26.0',True),('invalid',False)]:
+                for version,expected in [('1.25.11',False),('1.25.12',True),('1.26.0',True),('invalid',False)]:
                     with self.subTest(version=version):
                         (root/'version').write_text(version)
                         self.assertIs(campaigns.ready(settings),expected)
@@ -97,8 +97,8 @@ class CampaignTests(unittest.TestCase):
     def test_preview_filters_contact_proof_blocks_optouts_and_subscription_members(self):
         saved=campaigns.save(self.env,self.draft(audience={'mode':'all'}))
         preview=campaigns.preview(self.env,saved['id'],campaigns.Revision(revision=1))
-        self.assertEqual({r['telegram_id'] for r in preview['recipients']},{11,22,66})
-        self.assertEqual({r['excluded_reason'] for r in preview['excluded']},{'blocked','muted','not_started'})
+        self.assertEqual({r['telegram_id'] for r in preview['recipients']},{11,22})
+        self.assertEqual({r['excluded_reason'] for r in preview['excluded']},{'blocked','muted','not_started','guest'})
         saved=campaigns.save(self.env,self.draft(audience={'mode':'subscribers'}))
         self.assertEqual([r['telegram_id'] for r in campaigns.preview(self.env,saved['id'],campaigns.Revision(revision=1))['recipients']],[22])
         self.sender.assert_not_called()

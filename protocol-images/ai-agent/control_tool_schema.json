@@ -40,7 +40,9 @@
         "operation_inventory",
         "developer_inspect",
         "relay_read",
-        "relay_prepare"
+        "relay_prepare",
+        "nodera_campaigns",
+        "nodera_support"
       ],
       "title": "Name",
       "type": "string"

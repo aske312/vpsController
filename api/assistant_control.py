@@ -38,6 +38,7 @@ LEGACY_CHARACTER = 'Нодера — доброжелательная, само�
 MCP_MODULES = ('telegram-mcp', 'vps-controller-mcp', 'mihomo-mcp')
 LEGACY_MCP_MODULES = ('telegram-mcp', 'vps-controller-mcp')
 MIHOMO_TOOLS = {'mihomo_user', 'mihomo_capabilities', 'mihomo_api', 'mihomo_compare', 'mihomo_operation', 'vps_user', 'vps_compare'}
+NODERA_TOOLS = {'nodera_campaigns','nodera_support'}
 
 
 def tool_module(name):
@@ -164,7 +165,7 @@ class Settings(BaseModel):
     memory_days: int = Field(default=30, strict=True, ge=1, le=90)
     telegram_api_id: int | None = Field(default=None, strict=True, gt=0)
     telegram_api_hash: str | None = Field(default=None, max_length=32)
-    role_policy_version: Literal[2, 3] = 3
+    role_policy_version: Literal[2, 3, 4] = 4
     role_permissions: dict[str, list[str]] = Field(default_factory=dict)
     accounts: list[Account] = Field(default_factory=list, max_length=30)
 
@@ -175,7 +176,7 @@ class Settings(BaseModel):
         for role, grants in value.items():
             if len(grants) != len(set(grants)) or set(grants) - set(roles.PERMISSIONS): raise ValueError('Неизвестное разрешение')
             if role in roles.FIXED and set(grants) != set(roles.DEFAULTS[role]): raise ValueError('Права владельца и гостя фиксированы')
-            if role == 'user' and set(grants) - roles.USER_ALLOWED: raise ValueError('Пользователь может работать только с AI и своей подпиской')
+            if role == 'user' and set(grants) - roles.USER_ALLOWED: raise ValueError('Пользователю доступны AI, своя подписка, рассылки и техподдержка')
             if role != 'owner' and 'roles_manage' in grants: raise ValueError('Управлять ролями может только владелец')
         return value
 
@@ -345,7 +346,7 @@ class Check(BaseModel):
 
 class ToolCall(BaseModel):
     model_config = {'extra': 'forbid'}
-    name: Literal['telegram_prepare', 'vps_overview', 'vps_services', 'vps_components', 'vps_metrics', 'vps_panel', 'vps_service_action', 'vps_operation', 'vps_api', 'vps_user', 'mihomo_user', 'mihomo_capabilities', 'mihomo_api', 'mihomo_compare', 'mihomo_operation', 'ai_dialog_trace', 'vps_logs', 'vps_network', 'vps_security', 'vps_diagnostics', 'vps_access', 'vps_observability', 'vps_changes', 'vps_incident', 'vps_probe', 'vps_compare', 'application_diagnostics', 'operation_timeline', 'integration_probe', 'diagnostic_baseline', 'diagnostic_alerts', 'diagnostic_alert_rules', 'component_check', 'vps_terminal', 'operation_inventory', 'developer_inspect', 'relay_read', 'relay_prepare']
+    name: Literal['telegram_prepare', 'vps_overview', 'vps_services', 'vps_components', 'vps_metrics', 'vps_panel', 'vps_service_action', 'vps_operation', 'vps_api', 'vps_user', 'mihomo_user', 'mihomo_capabilities', 'mihomo_api', 'mihomo_compare', 'mihomo_operation', 'ai_dialog_trace', 'vps_logs', 'vps_network', 'vps_security', 'vps_diagnostics', 'vps_access', 'vps_observability', 'vps_changes', 'vps_incident', 'vps_probe', 'vps_compare', 'application_diagnostics', 'operation_timeline', 'integration_probe', 'diagnostic_baseline', 'diagnostic_alerts', 'diagnostic_alert_rules', 'component_check', 'vps_terminal', 'operation_inventory', 'developer_inspect', 'relay_read', 'relay_prepare', 'nodera_campaigns', 'nodera_support']
     service: str | None = Field(default=None, pattern=r'^[a-zA-Z0-9_-]{1,80}$')
     action: Literal['start', 'stop', 'restart'] | None = None
     operation_id: str | None = Field(default=None, pattern=r'^[0-9a-f]{32}$')
@@ -664,7 +665,7 @@ def status(api):
                           (['vps_logs', 'vps_network', 'vps_security', 'vps_diagnostics'] if agent_version >= (1, 10, 0) else []) + (['vps_access'] if agent_version >= (1, 11, 0) else []) +
                           (['vps_observability'] if agent_version >= (1, 13, 0) else []) +
                           (['vps_changes', 'vps_incident', 'vps_probe'] + (['vps_compare'] if agent_version < (1, 15, 0) else []) if agent_version >= (1, 14, 0) else []) +
-                          (['application_diagnostics', 'operation_timeline', 'integration_probe', 'diagnostic_baseline', 'diagnostic_alerts', 'diagnostic_alert_rules', 'component_check'] if agent_version >= (1, 18, 0) else []) + (['vps_terminal'] if agent_version >= (1, 19, 0) else []) + (['operation_inventory', 'developer_inspect'] if agent_version >= (1, 22, 0) else []) + (['relay_read', 'relay_prepare'] if agent_version >= (1, 29, 0) else []) + (['ai_dialog_trace'] if agent_version >= (1, 37, 0) else []),
+                          (['application_diagnostics', 'operation_timeline', 'integration_probe', 'diagnostic_baseline', 'diagnostic_alerts', 'diagnostic_alert_rules', 'component_check'] if agent_version >= (1, 18, 0) else []) + (['vps_terminal'] if agent_version >= (1, 19, 0) else []) + (['operation_inventory', 'developer_inspect'] if agent_version >= (1, 22, 0) else []) + (['relay_read', 'relay_prepare'] if agent_version >= (1, 29, 0) else []) + (['ai_dialog_trace'] if agent_version >= (1, 37, 0) else []) + (['nodera_campaigns', 'nodera_support'] if agent_version >= (1, 52, 3) else []),
                       'mihomo-mcp': (['mihomo_user', 'mihomo_capabilities', 'mihomo_api', 'mihomo_compare', 'mihomo_operation'] +
                           (['mihomo_read', 'mihomo_settings', 'mihomo_groups', 'mihomo_group_update', 'mihomo_group_delete', 'mihomo_profile_update', 'mihomo_group_select'] if agent_version >= (1, 26, 0) else []) +
                           (['mihomo_profile_create', 'mihomo_profile_delete', 'mihomo_subscription_rotate', 'mihomo_accounts', 'mihomo_profile_assign'] if agent_version >= (1, 36, 0) else []) +
@@ -1260,7 +1261,7 @@ def authorize_control(api, authorization, actor, module=None):
     if not enabled:
         raise HTTPException(403, 'Контур MCP выключен')
     grants = roles.effective(value, actor)
-    if actor != 'panel' and not any(grants & (roles.MIHOMO if key == 'mihomo-mcp' else {'telegram_read'} if key == 'telegram-mcp' else roles.SERVER_PERMISSIONS) for key in enabled):
+    if actor != 'panel' and not any(grants & (roles.MIHOMO if key == 'mihomo-mcp' else {'telegram_read'} if key == 'telegram-mcp' else roles.SERVER_PERMISSIONS | roles.COMMUNITY_MANAGE) for key in enabled):
         raise HTTPException(403, 'Пользователю не разрешён этот контур MCP')
     require_installed(api, 'ai-agent')
 
@@ -1301,6 +1302,10 @@ def require_bot_actor(value, actor, *, chat=False):
 def control_tool(api, name, arguments=None, actor='panel'):
     import assistant_commands
     arguments = arguments or {}
+    if name in NODERA_TOOLS:
+        import assistant_nodera
+        try:return assistant_nodera.call(api,actor,name,arguments)
+        except ValueError:raise HTTPException(422,'Проверьте параметры действия Nodera и схему рассылки') from None
     if name == 'vps_operation' and not roles.privileged(read(api), actor):
         # Compatibility for older clients polling their own subscription action.
         identity = arguments.get('operation_id', '')

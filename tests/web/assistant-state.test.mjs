@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { changed, chatModels, makeDraft, moduleState, settingsPayload, enabledTelegramTools } from "../../src/features/assistant/assistant-state.ts";
+import { changed, chatModels, makeDraft, moduleState, settingsPayload, enabledTelegramTools, accountPermissions, communityPermissions, communityManagePermissions, permissionGroups } from "../../src/features/assistant/assistant-state.ts";
+
+test('community permissions are independently configurable and never granted to guests',()=>{
+  const guest={telegram_id:22,role:'guest',products:['assistant','mihomo'],permission_overrides:Object.fromEntries([...communityPermissions,...communityManagePermissions].map(key=>[key,true]))};
+  assert.equal(accountPermissions({},guest).size,0);
+  const user={...guest,role:'user',products:[],permission_overrides:{campaign_receive:false,support_attachments:false}};
+  const grants=accountPermissions({},user);
+  assert.ok(grants.has('support_create'));assert.ok(grants.has('support_reply'));
+  assert.equal(grants.has('campaign_receive'),false);assert.equal(grants.has('support_attachments'),false);
+  for(const key of communityManagePermissions)assert.equal(grants.has(key),false);
+  const moderator={...user,role:'moderator',permission_overrides:{support_read:true,support_respond:true}};
+  assert.ok(accountPermissions({},moderator).has('support_respond'));
+  for(const key of [...communityPermissions,...communityManagePermissions])assert.ok(permissionGroups.some(group=>group.items.includes(key)));
+});
 
 const settings = {
   revision: "a".repeat(32), modules: { "ai-agent": true, "nodera-bot": false },

@@ -16,7 +16,7 @@ import assistant_control as control
 import assistant_roles as roles
 import assistant_privacy as privacy
 
-MIN_BOT_VERSION = '1.25.9'
+MIN_BOT_VERSION = '1.25.12'
 MAX_CAMPAIGNS = 200
 MAX_RUNS = 5000
 MAX_RECIPIENTS = 10000
@@ -214,9 +214,12 @@ def recipients(api, settings):
         snapshot = observed.get(actor) or profile.get('snapshot',{})
         if not re.fullmatch(r'[1-9][0-9]{0,15}',actor): continue
         contacted = isinstance(snapshot.get('seen_at'),(int,float)) and snapshot['seen_at'] > 0
-        reason = 'blocked' if profile.get('blocked') else 'muted' if profile.get('notices_disabled') else '' if contacted else 'not_started'
+        reason = ('blocked' if profile.get('blocked') else 'guest' if roles.role(account)=='guest'
+                  else 'permission_denied' if not roles.allows(settings,actor,'campaign_receive')
+                  else 'muted' if profile.get('notices_disabled') else '' if contacted else 'not_started')
         result.append({'telegram_id':int(actor), 'name':str(profile.get('display_name') or account.get('name') or snapshot.get('name') or actor)[:120],
             'role':roles.role(account) if account else 'guest','subscriber':bool(account.get('mihomo_profile_id')),
+            'can_respond':roles.allows(settings,actor,'campaign_respond'),
             'eligible':not reason,'excluded_reason':reason})
     if len(result)>MAX_RECIPIENTS: raise HTTPException(409,'Слишком большая аудитория рассылки')
     return result
@@ -227,6 +230,8 @@ def audience_rows(api, settings, definition):
     selected_ids=set(audience['ids'])
     selected = [row for row in rows if audience['mode']=='all' or audience['mode']=='subscribers' and row['subscriber']
                 or audience['mode']=='selected' and row['telegram_id'] in selected_ids]
+    if definition['kind']!='message':
+        selected=[{**row,'eligible':False,'excluded_reason':'responses_disabled'} if row['eligible'] and not roles.allows(settings,str(row['telegram_id']),'campaign_respond') else row for row in selected]
     return [row for row in selected if row['eligible']], [row for row in selected if not row['eligible']]
 
 
@@ -445,6 +450,7 @@ def receive(api, settings, actor, event):
     if not re.fullmatch(r'[1-9][0-9]{0,15}',str(actor)):raise HTTPException(403,'Неверный участник')
     actor=int(actor)
     if event.kind=='preference':
+        roles.require(settings,str(actor),'campaign_receive')
         with control.operations.locked(api.DATA_DIR):
             profile=contacts.profile(api,settings,str(actor))
             if not profile.get('snapshot',{}).get('seen_at'):raise HTTPException(409,'Сначала откройте /start')
@@ -473,6 +479,7 @@ def receive(api, settings, actor, event):
             # returned Telegram poll/message ID must match before it is applied.
             pending=db.execute("SELECT d.*,c.definition FROM deliveries d JOIN campaigns c ON c.id=d.campaign WHERE c.bot=? AND d.recipient=? AND d.state='sending' AND d.step>=0",(scope(settings),actor)).fetchone()
             if pending:
+                if not allowed(settings,actor,'survey'):return {'handled':True,'text':'Участие в опросах недоступно для вашей роли.'}
                 question=unseal(api,pending['campaign'],'definition',pending['definition'])['questions'][pending['step']]
                 if (event.kind=='poll')==(question['kind']=='choice'):
                     db.execute('DELETE FROM early_answers WHERE at<?',(time.time()-86400,))
@@ -482,6 +489,7 @@ def receive(api, settings, actor, event):
                         return {'handled':True,'text':''}
             return {'handled':event.kind=='poll','text':''}
         delivery=dict(item);row=get_row(db,delivery['campaign'],settings)
+        if not allowed(settings,actor,row['kind']):return {'handled':True,'text':'Участие в опросах недоступно для вашей роли.'}
         question=definition(api,row)['questions'][delivery['step']]
         if (event.kind=='poll')!=(question['kind']=='choice'):return {'handled':True,'text':'Выберите вариант в голосовании над этим сообщением.'}
         if contacts.profile(api,settings,str(actor)).get('notices_disabled'):return {'handled':True,'text':'Рассылки отключены. Включить снова: /notifications on.'}
@@ -490,3 +498,7 @@ def receive(api, settings, actor, event):
         if event.update_id%100==0:
             db.execute('DELETE FROM receipts WHERE rowid NOT IN (SELECT rowid FROM receipts ORDER BY rowid DESC LIMIT 100000)')
         return result
+
+
+def allowed(settings, actor, kind='message'):
+    return roles.allows(settings,str(actor),'campaign_receive') and (kind=='message' or roles.allows(settings,str(actor),'campaign_respond'))

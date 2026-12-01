@@ -14,6 +14,10 @@ import application_operation as operations
 import assistant_roles as roles
 
 PERMISSION_NAMES = {
+    'campaign_receive':'Получение рассылок', 'campaign_respond':'Участие в опросах и анкетах',
+    'support_create':'Создание заявок в поддержку', 'support_reply':'Переписка по своим заявкам', 'support_attachments':'Скриншоты и документы в заявках',
+    'campaign_read':'Просмотр рассылок и результатов', 'campaign_manage':'Создание рассылок', 'campaign_send':'Отправка и расписание рассылок',
+    'support_read':'Просмотр всех заявок', 'support_manage':'Изменение статуса заявок', 'support_respond':'Ответы оператора заявителям',
     'chat': 'Общение с ИИ', 'model_select': 'Выбор модели ИИ', 'web': 'Поиск в интернете',
     'memory': 'Личная память и персонализация', 'telegram_read': 'Работа с подключённым аккаунтом Telegram',
     'server_read': 'Просмотр сервера и служб', 'server_manage': 'Управление службами',

@@ -142,7 +142,7 @@ export function SupportTickets({ request, active, blocked, onUpdate }: { request
   return <section className="supportWorkspace" hidden={!active} aria-label="Заявки в техподдержку">
     <header className="noderaSettings noderaBlockHead supportToolbar"><div><h2>Входящие из Telegram</h2><p>Через «Техподдержка» или /support в боте</p></div>
       <button type="button" className="ghostButton" disabled={loading || busy} onClick={() => { setError(""); setRefresh(value => value + 1); }}><ChatIcon name="refresh"/>Обновить</button></header>
-    {inbox?.bot_ready === false && <div className="campaignSetup"><span>Для переписки и вложений включите NoderaBot и обновите Nodera: нужен бот версии 1.25.11 или новее.</span><button type="button" className="ghostButton" disabled={blocked || busy} onClick={() => void onUpdate()}>Обновить Nodera</button></div>}
+    {inbox?.bot_ready === false && <div className="campaignSetup"><span>Для переписки и вложений включите NoderaBot и обновите Nodera: нужен бот версии 1.25.12 или новее.</span><button type="button" className="ghostButton" disabled={blocked || busy} onClick={() => void onUpdate()}>Обновить Nodera</button></div>}
     {error && <NotificationNotice id="nodera:support-error" title="Техподдержка" message={error}/>}
     <div className={`supportColumns ${ticket ? "hasSelection" : "isBrowsing"}`} aria-busy={loading}>
       <div className="noderaSettings supportInbox">

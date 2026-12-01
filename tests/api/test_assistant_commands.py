@@ -321,6 +321,16 @@ class ServerCommandTests(unittest.TestCase):
                 self.assertNotIn('confirm', published)
                 self.assertNotIn('cancel', published)
                 await bot.command_menu({}, 22, False)
-                self.assertEqual([row['command'] for row in transport.call_args.kwargs['commands']], ['start', 'myprofile', 'setup', 'id', 'notifications', 'support'])
+                self.assertEqual([row['command'] for row in transport.call_args.kwargs['commands']], ['start', 'myprofile', 'setup', 'id'])
                 self.assertEqual(len(published), len(set(published)))
         asyncio.run(check())
+
+    def test_support_and_campaign_commands_follow_independent_permissions(self):
+        for grants in ([], ['support_create'], ['support_reply'], ['campaign_receive']):
+            token = bot.access_details.set({'sections': {}, 'permissions': grants})
+            try:
+                names = dict(bot.available_commands())
+                self.assertEqual('support' in names, bool(set(grants) & {'support_create', 'support_reply'}))
+                self.assertEqual('notifications' in names, 'campaign_receive' in grants)
+            finally:
+                bot.access_details.reset(token)

@@ -74,13 +74,16 @@ def _deliver(api):
             ORDER BY m.seq LIMIT 1''',(support.scope(settings),time.time())).fetchone()
         if not row:return
         row=dict(row)
-        try:contacts.require_unblocked(api,settings,row['actor'])
+        try:
+            contacts.require_unblocked(api,settings,row['actor'])
+            support.require_access(settings,row['actor'])
         except support.HTTPException:
             db.execute("UPDATE messages SET state='cancelled' WHERE id=?",(row['id'],));return
         content=support.unseal(api,'message/'+row['id'],row['content'])
         db.execute("UPDATE messages SET state='sending',attempted=? WHERE id=?",(time.time(),row['id']))
-    payload={'chat_id':int(row['actor']),'text':'Заявка №'+row['ticket'][:8]+'\nОтвет поддержки:\n'+content['text'],
-             'protect_content':True,'reply_markup':{'force_reply':True,'input_field_placeholder':'Ответ по заявке'}}
+    payload={'chat_id':int(row['actor']),'text':'Заявка №'+row['ticket'][:8]+'\nОтвет поддержки:\n'+content['text'], 'protect_content':True}
+    if support.roles.allows(settings,row['actor'],'support_reply'):
+        payload['reply_markup']={'force_reply':True,'input_field_placeholder':'Ответ по заявке'}
     result=delivery.telegram(settings['bot_token'],'sendMessage',payload)
     state=result['state']
     message_id=result.get('message_id')
