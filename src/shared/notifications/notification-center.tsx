@@ -36,8 +36,8 @@ export function useNotifier(source: string, title: string) {
     error: (message: string) => { store.notify(source, title, "error", message); },
     success: (message: string) => { store.notify(source, title, "success", message); },
     info: (message: string) => { store.notify(source, title, "info", message); },
-    operation: (id: string, label: string, state: NotificationState, message = "", onRecheck?: () => void) => {
-      store.upsert({ id: `operation:${source}:${id}`, source, title: label, message, state, kind: "operation", action: onRecheck && state === "unknown" ? { label: "Проверить результат", run: onRecheck } : undefined });
+    operation: (id: string, label: string, state: NotificationState, message = "", onRecheck?: () => void, startedAt?: number) => {
+      store.upsert({ id: `operation:${source}:${id}`, source, title: label, message, state, kind: "operation", startedAt, action: onRecheck && state === "unknown" ? { label: "Проверить результат", run: onRecheck } : undefined });
     },
   }), [source, store, title]);
 }

@@ -16,8 +16,9 @@ import assistant_control as control
 import assistant_roles as roles
 import assistant_privacy as privacy
 
-MIN_BOT_VERSION = '1.25.9'
+MIN_BOT_VERSION = '1.25.12'
 MAX_CAMPAIGNS = 200
+MAX_RUNS = 5000
 MAX_RECIPIENTS = 10000
 
 
@@ -65,6 +66,7 @@ class Draft(BaseModel):
     text: str = Field(default='', max_length=3000)
     audience: Audience = Field(default_factory=Audience)
     questions: list[Question] = Field(default_factory=list, max_length=10)
+    reusable: StrictBool = False
 
     @model_validator(mode='after')
     def valid(self):
@@ -149,6 +151,18 @@ def database(api):
             campaign TEXT NOT NULL, step INTEGER NOT NULL, payload TEXT NOT NULL, at REAL NOT NULL,
             PRIMARY KEY(bot,update_id));
           CREATE TABLE IF NOT EXISTS delivery_clock (bot TEXT PRIMARY KEY, due REAL NOT NULL);
+          CREATE TABLE IF NOT EXISTS campaign_runs (
+            source TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+            token TEXT NOT NULL, run TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+            PRIMARY KEY(source,token));
+          CREATE INDEX IF NOT EXISTS campaign_run_identity ON campaign_runs(run);
+          CREATE TABLE IF NOT EXISTS campaign_repeat_previews (
+            campaign TEXT PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE,
+            confirmation TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS campaign_schedules (
+            source TEXT PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE,
+            config TEXT NOT NULL, confirmation TEXT NOT NULL, enabled INTEGER NOT NULL,
+            next_at REAL, last_at REAL, last_error TEXT NOT NULL DEFAULT '');
         ''')
         db.execute('PRAGMA max_page_count='+str(256*1024*1024//db.execute('PRAGMA page_size').fetchone()[0]))
         if not (control.directory(api)/'.privacy-key').exists() and db.execute('SELECT 1 FROM campaigns LIMIT 1').fetchone():
@@ -200,9 +214,12 @@ def recipients(api, settings):
         snapshot = observed.get(actor) or profile.get('snapshot',{})
         if not re.fullmatch(r'[1-9][0-9]{0,15}',actor): continue
         contacted = isinstance(snapshot.get('seen_at'),(int,float)) and snapshot['seen_at'] > 0
-        reason = 'blocked' if profile.get('blocked') else 'muted' if profile.get('notices_disabled') else '' if contacted else 'not_started'
+        reason = ('blocked' if profile.get('blocked') else 'guest' if roles.role(account)=='guest'
+                  else 'permission_denied' if not roles.allows(settings,actor,'campaign_receive')
+                  else 'muted' if profile.get('notices_disabled') else '' if contacted else 'not_started')
         result.append({'telegram_id':int(actor), 'name':str(profile.get('display_name') or account.get('name') or snapshot.get('name') or actor)[:120],
             'role':roles.role(account) if account else 'guest','subscriber':bool(account.get('mihomo_profile_id')),
+            'can_respond':roles.allows(settings,actor,'campaign_respond'),
             'eligible':not reason,'excluded_reason':reason})
     if len(result)>MAX_RECIPIENTS: raise HTTPException(409,'Слишком большая аудитория рассылки')
     return result
@@ -213,6 +230,8 @@ def audience_rows(api, settings, definition):
     selected_ids=set(audience['ids'])
     selected = [row for row in rows if audience['mode']=='all' or audience['mode']=='subscribers' and row['subscriber']
                 or audience['mode']=='selected' and row['telegram_id'] in selected_ids]
+    if definition['kind']!='message':
+        selected=[{**row,'eligible':False,'excluded_reason':'responses_disabled'} if row['eligible'] and not roles.allows(settings,str(row['telegram_id']),'campaign_respond') else row for row in selected]
     return [row for row in selected if row['eligible']], [row for row in selected if not row['eligible']]
 
 
@@ -226,9 +245,25 @@ def get_row(db, identity, settings):
     return dict(row)
 
 
-def public(api, db, row, *, details=False, offset=0):
+def run_summary(db, row):
+    counts={item['state']:item['n'] for item in db.execute('SELECT state,COUNT(*) n FROM deliveries WHERE campaign=? AND step=-1 GROUP BY state',(row['id'],))}
+    return {'id':row['id'],'state':row['state'],'created_at':row['created'],
+            'recipient_count':len(json.loads(row['audience'])),'delivery_counts':counts,
+            'pending_steps':db.execute("SELECT COUNT(*) FROM deliveries WHERE campaign=? AND state IN ('pending','sending')",(row['id'],)).fetchone()[0]}
+
+
+def public(api, db, row, *, details=False, offset=0, history_offset=0):
     value={**definition(api,row), 'revision':row['revision'], 'state':row['state'],
            'created_at':row['created'],'updated_at':row['updated'],'recipient_count':len(json.loads(row['audience']))}
+    schedule=db.execute('SELECT * FROM campaign_schedules WHERE source=?',(row['id'],)).fetchone()
+    value['schedule']={**json.loads(schedule['config']), 'enabled':bool(schedule['enabled']),
+                       'next_at':schedule['next_at'],'last_at':schedule['last_at'],'last_error':schedule['last_error']} if schedule else None
+    origin=db.execute('SELECT source FROM campaign_runs WHERE run=?',(row['id'],)).fetchone()
+    value['source_id']=origin['source'] if origin else None
+    value['run_count']=db.execute('SELECT COUNT(*) FROM campaign_runs WHERE source=?',(row['id'],)).fetchone()[0]
+    latest=db.execute('SELECT c.* FROM campaigns c JOIN campaign_runs r ON r.run=c.id WHERE r.source=? ORDER BY c.created DESC,c.rowid DESC LIMIT 1',(row['id'],)).fetchone()
+    value['latest_run']=run_summary(db,latest) if latest else run_summary(db,row) if row['state']!='draft' else None
+    value['history_total']=value['run_count']+int(row['state']!='draft' and not origin)
     counts=db.execute('SELECT state,COUNT(*) n FROM deliveries WHERE campaign=? AND step=-1 GROUP BY state',(row['id'],)).fetchall()
     value['delivery_counts']={item['state']:item['n'] for item in counts}
     value['pending_steps']=db.execute("SELECT COUNT(*) FROM deliveries WHERE campaign=? AND state IN ('pending','sending')",(row['id'],)).fetchone()[0]
@@ -241,6 +276,11 @@ def public(api, db, row, *, details=False, offset=0):
     value['step_counts']={item['state']:item['n'] for item in db.execute('SELECT state,COUNT(*) n FROM deliveries WHERE campaign=? AND step>=0 GROUP BY state',(row['id'],))}
     value['results']=[]
     if details:
+        history=db.execute('''SELECT c.*,c.rowid seq FROM campaigns c JOIN campaign_runs r ON r.run=c.id WHERE r.source=?
+            UNION ALL SELECT *,rowid seq FROM campaigns WHERE id=? AND state<>'draft' AND NOT EXISTS (SELECT 1 FROM campaign_runs WHERE run=?)
+            ORDER BY created DESC,seq DESC LIMIT 20 OFFSET ?''',(row['id'],row['id'],row['id'],history_offset)).fetchall()
+        value['history']=[run_summary(db,item) for item in history]
+        value['history_offset']=history_offset
         answered={item['step']:item['n'] for item in db.execute('SELECT step,COUNT(*) n FROM answers WHERE '+valid+' GROUP BY step',(row['id'],))}
         choices={(item['step'],item['option_id']):item['n'] for item in db.execute('SELECT * FROM tallies WHERE campaign=?',(row['id'],))}
         value['results']=[{'answered':answered.get(index,0),'counts':[choices.get((index,option),0) for option in range(len(question['options']))]} for index,question in enumerate(value['questions'])]
@@ -255,14 +295,15 @@ def overview(api):
     settings=control.read(api)
     with database(api) as db:
         if scope(settings):db.execute("UPDATE campaigns SET bot=? WHERE bot='' AND state='draft'",(scope(settings),))
-        rows=db.execute('SELECT * FROM campaigns WHERE bot=? ORDER BY created DESC LIMIT 200',(scope(settings),)).fetchall()
+        rows=db.execute('''SELECT * FROM campaigns c WHERE bot=? AND NOT EXISTS (SELECT 1 FROM campaign_runs r WHERE r.run=c.id)
+            ORDER BY created DESC LIMIT 200''',(scope(settings),)).fetchall()
         return {'ready':ready(settings),'minimum_bot_version':MIN_BOT_VERSION,'recipients':recipients(api,settings),
                 'items':[public(api,db,dict(row)) for row in rows]}
 
 
-def detail(api, identity, offset=0):
+def detail(api, identity, offset=0, history_offset=0):
     settings=control.read(api)
-    with database(api) as db:return public(api,db,get_row(db,identity,settings),details=True,offset=offset)
+    with database(api) as db:return public(api,db,get_row(db,identity,settings),details=True,offset=offset,history_offset=history_offset)
 
 
 def save(api, draft):
@@ -272,6 +313,8 @@ def save(api, draft):
         if existing:
             row=get_row(db,draft.id,settings)
             if row['state']!='draft': raise HTTPException(409,'Запущенную рассылку нельзя редактировать')
+            if db.execute('SELECT 1 FROM campaign_schedules WHERE source=? AND enabled=1',(draft.id,)).fetchone():
+                raise HTTPException(409,'Приостановите расписание перед изменением заготовки')
             if row['revision']!=draft.revision:
                 if definition(api,row)==config:return public(api,db,row,details=True)
                 raise HTTPException(409,'Черновик изменился; обновите страницу')
@@ -279,7 +322,7 @@ def save(api, draft):
                        (seal(api,draft.id,'definition',config),time.time(),draft.id))
         else:
             if draft.revision:raise HTTPException(409,'Черновик больше не существует')
-            if db.execute('SELECT COUNT(*) FROM campaigns WHERE bot=?',(scope(settings),)).fetchone()[0]>=MAX_CAMPAIGNS:raise HTTPException(409,'Удалите старые черновики или завершённые рассылки')
+            if db.execute('SELECT COUNT(*) FROM campaigns c WHERE bot=? AND NOT EXISTS (SELECT 1 FROM campaign_runs r WHERE r.run=c.id)',(scope(settings),)).fetchone()[0]>=MAX_CAMPAIGNS:raise HTTPException(409,'Удалите старые черновики или завершённые рассылки')
             db.execute('INSERT INTO campaigns(id,bot,definition,kind,state,revision,created,updated) VALUES(?,?,?,?,?,?,?,?)',
                 (draft.id,scope(settings),seal(api,draft.id,'definition',config),draft.kind,'draft',1,time.time(),time.time()))
         db.execute('UPDATE campaigns SET kind=? WHERE id=?',(draft.kind,draft.id))
@@ -290,12 +333,15 @@ def preview(api, identity, payload):
     settings=control.read(api);require_ready(settings)
     with database(api) as db:
         row=get_row(db,identity,settings)
-        if row['state']!='draft' or row['revision']!=payload.revision:raise HTTPException(409,'Обновите черновик перед просмотром')
+        if row['revision']!=payload.revision:raise HTTPException(409,'Обновите рассылку перед просмотром')
+        if db.execute('SELECT 1 FROM campaign_runs WHERE run=?',(identity,)).fetchone():raise HTTPException(409,'Откройте исходную рассылку для повторной отправки')
         selected,excluded=audience_rows(api,settings,definition(api,row))
         if not selected:raise HTTPException(409,'Нет доступных получателей: пользователь должен запустить бота и разрешить рассылки')
         token=uuid.uuid4().hex; expires=time.time()+600
         db.execute('UPDATE campaigns SET confirmation=?,preview_digest=?,preview_expires=? WHERE id=?',
                    (token,digest(selected),expires,identity))
+        if row['state']!='draft':
+            db.execute('INSERT OR REPLACE INTO campaign_repeat_previews VALUES(?,?)',(identity,token))
         return {'campaign':public(api,db,row),'confirmation':token,'expires_at':expires,'recipients':selected,'excluded':excluded}
 
 
@@ -303,15 +349,25 @@ def launch(api, identity, payload):
     settings=control.read(api);require_ready(settings)
     with database(api) as db:
         row=get_row(db,identity,settings)
+        run=db.execute('SELECT run FROM campaign_runs WHERE source=? AND token=?',(identity,payload.confirmation)).fetchone()
+        if run:return public(api,db,get_row(db,run['run'],settings),details=True)
+        if db.execute('SELECT 1 FROM campaign_schedules WHERE source=? AND confirmation=?',(identity,payload.confirmation)).fetchone():
+            raise HTTPException(409,'Этот просмотр уже использован для расписания; откройте новый')
         if row['state']!='draft':
-            if row['confirmation']==payload.confirmation:return public(api,db,row,details=True)
-            raise HTTPException(409,'Рассылка уже запущена или завершена')
+            repeat=db.execute('SELECT 1 FROM campaign_repeat_previews WHERE campaign=? AND confirmation=?',(identity,payload.confirmation)).fetchone()
+            if not repeat:
+                if row['confirmation']==payload.confirmation:return public(api,db,row,details=True)
+                raise HTTPException(409,'Откройте предварительный просмотр повторной отправки')
         selected,_=audience_rows(api,settings,definition(api,row))
         if (row['revision']!=payload.revision or row['confirmation']!=payload.confirmation
                 or not row['preview_expires'] or row['preview_expires']<time.time() or digest(selected)!=row['preview_digest']):
             raise HTTPException(409,'Черновик или аудитория изменились; откройте предварительный просмотр снова')
         now=time.time()
-        db.execute("UPDATE campaigns SET state='active',audience=?,updated=? WHERE id=?",(json.dumps([item['telegram_id'] for item in selected]),now,identity))
+        if definition(api,row).get('reusable') or row['state']!='draft':
+            from assistant_campaign_schedule import start_run
+            run=start_run(api,db,row,selected,payload.confirmation,now)
+            return public(api,db,get_row(db,run,settings),details=True)
+        db.execute("UPDATE campaigns SET state='active',audience=?,updated=?,preview_expires=NULL WHERE id=?",(json.dumps([item['telegram_id'] for item in selected]),now,identity))
         db.executemany('INSERT INTO deliveries(campaign,recipient,step,state,due) VALUES(?,?,?,\'pending\',?)',
             [(identity,item['telegram_id'],-1,now) for item in selected])
         return public(api,db,get_row(db,identity,settings),details=True)
@@ -322,6 +378,8 @@ def close(api, identity):
     with database(api) as db:
         row=get_row(db,identity,settings)
         if row['state']=='draft':
+            if db.execute('SELECT 1 FROM campaign_runs WHERE source=?',(identity,)).fetchone():
+                raise HTTPException(409,'Откройте нужную отправку в истории рассылки')
             db.execute('DELETE FROM campaigns WHERE id=?',(identity,));return {'deleted':True}
         db.execute("UPDATE campaigns SET state='closed',updated=? WHERE id=?",(time.time(),identity))
         db.execute("UPDATE deliveries SET state='cancelled' WHERE campaign=? AND state='pending'",(identity,))
@@ -336,6 +394,18 @@ def remove(api, identity):
         if row['state']=='active':raise HTTPException(409,'Сначала завершите рассылку')
         if db.execute("SELECT 1 FROM deliveries WHERE campaign=? AND (state='sending' OR close_state IN ('pending','sending'))",(identity,)).fetchone():
             raise HTTPException(409,'Дождитесь завершения отправки и закрытия голосований')
+        children=[item['run'] for item in db.execute('SELECT run FROM campaign_runs WHERE source=?',(identity,))]
+        for child in children:
+            run=get_row(db,child,settings)
+            if run['state']=='active':raise HTTPException(409,'Сначала завершите активные отправки в истории рассылки')
+            if db.execute("SELECT 1 FROM deliveries WHERE campaign=? AND (state='sending' OR close_state IN ('pending','sending'))",(child,)).fetchone():
+                raise HTTPException(409,'Дождитесь завершения отправок и закрытия голосований')
+        for child in children:
+            db.execute('DELETE FROM early_answers WHERE campaign=?',(child,))
+            db.execute('DELETE FROM campaigns WHERE id=?',(child,))
+        # Removing history must not make its last confirmed send reusable by an old retry.
+        db.execute('''UPDATE campaigns SET confirmation=NULL WHERE EXISTS (
+            SELECT 1 FROM campaign_runs r WHERE r.source=campaigns.id AND r.run=? AND r.token=campaigns.confirmation)''',(identity,))
         db.execute('DELETE FROM early_answers WHERE campaign=?',(identity,))
         db.execute('DELETE FROM campaigns WHERE id=?',(identity,))
         return {'deleted':True}
@@ -380,6 +450,7 @@ def receive(api, settings, actor, event):
     if not re.fullmatch(r'[1-9][0-9]{0,15}',str(actor)):raise HTTPException(403,'Неверный участник')
     actor=int(actor)
     if event.kind=='preference':
+        roles.require(settings,str(actor),'campaign_receive')
         with control.operations.locked(api.DATA_DIR):
             profile=contacts.profile(api,settings,str(actor))
             if not profile.get('snapshot',{}).get('seen_at'):raise HTTPException(409,'Сначала откройте /start')
@@ -408,6 +479,7 @@ def receive(api, settings, actor, event):
             # returned Telegram poll/message ID must match before it is applied.
             pending=db.execute("SELECT d.*,c.definition FROM deliveries d JOIN campaigns c ON c.id=d.campaign WHERE c.bot=? AND d.recipient=? AND d.state='sending' AND d.step>=0",(scope(settings),actor)).fetchone()
             if pending:
+                if not allowed(settings,actor,'survey'):return {'handled':True,'text':'Участие в опросах недоступно для вашей роли.'}
                 question=unseal(api,pending['campaign'],'definition',pending['definition'])['questions'][pending['step']]
                 if (event.kind=='poll')==(question['kind']=='choice'):
                     db.execute('DELETE FROM early_answers WHERE at<?',(time.time()-86400,))
@@ -417,6 +489,7 @@ def receive(api, settings, actor, event):
                         return {'handled':True,'text':''}
             return {'handled':event.kind=='poll','text':''}
         delivery=dict(item);row=get_row(db,delivery['campaign'],settings)
+        if not allowed(settings,actor,row['kind']):return {'handled':True,'text':'Участие в опросах недоступно для вашей роли.'}
         question=definition(api,row)['questions'][delivery['step']]
         if (event.kind=='poll')!=(question['kind']=='choice'):return {'handled':True,'text':'Выберите вариант в голосовании над этим сообщением.'}
         if contacts.profile(api,settings,str(actor)).get('notices_disabled'):return {'handled':True,'text':'Рассылки отключены. Включить снова: /notifications on.'}
@@ -425,3 +498,7 @@ def receive(api, settings, actor, event):
         if event.update_id%100==0:
             db.execute('DELETE FROM receipts WHERE rowid NOT IN (SELECT rowid FROM receipts ORDER BY rowid DESC LIMIT 100000)')
         return result
+
+
+def allowed(settings, actor, kind='message'):
+    return roles.allows(settings,str(actor),'campaign_receive') and (kind=='message' or roles.allows(settings,str(actor),'campaign_respond'))

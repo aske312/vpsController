@@ -2,15 +2,21 @@
 from fastapi import HTTPException
 
 ROLES = ('owner', 'administrator', 'moderator', 'user', 'guest')
+COMMUNITY = {'campaign_receive', 'campaign_respond', 'support_create', 'support_reply', 'support_attachments'}
+SKILL_PERMISSIONS = {'support_files_read'}
+COMMUNITY_MANAGE = {'campaign_read','campaign_manage','campaign_send','support_read','support_manage','support_respond', *SKILL_PERMISSIONS}
+NEW_PERMISSIONS = COMMUNITY | COMMUNITY_MANAGE
 PERMISSIONS = ('chat', 'model_select', 'web', 'memory', 'telegram_read', 'server_read', 'server_manage', 'diagnostics', 'logs_read', 'network_read', 'security_read', 'terminal_read',
                'subscription_read', 'subscription_manage', 'subscription_name', 'subscription_connections', 'subscription_devices', 'subscription_routing',
                'subscription_quota', 'subscription_speed', 'subscription_expiry', 'subscriptions_admin', 'subscriptions_create', 'subscriptions_delete',
-               'modules_manage', 'routing_manage', 'dns_manage', 'recovery', 'roles_manage')
+               'modules_manage', 'routing_manage', 'dns_manage', 'recovery', 'roles_manage',
+               'campaign_receive', 'campaign_respond', 'support_create', 'support_reply', 'support_attachments',
+               'campaign_read','campaign_manage','campaign_send','support_read','support_manage','support_respond','support_files_read')
 OWN_EDIT = ('subscription_name', 'subscription_connections', 'subscription_devices', 'subscription_routing')
-USER_ALLOWED = {'chat', 'model_select', 'web', 'memory', 'telegram_read', 'subscription_read', 'subscription_manage', *OWN_EDIT}
+USER_ALLOWED = {'chat', 'model_select', 'web', 'memory', 'telegram_read', 'subscription_read', 'subscription_manage', *OWN_EDIT, *COMMUNITY}
 FIXED = {'owner', 'guest'}
 MIHOMO = {key for key in PERMISSIONS if key.startswith('subscription')} | {'modules_manage', 'routing_manage', 'dns_manage', 'recovery'}
-VPS_PERMISSIONS = set(PERMISSIONS) - {'chat', 'model_select', 'web', 'memory', 'telegram_read'}
+VPS_PERMISSIONS = set(PERMISSIONS) - {'chat', 'model_select', 'web', 'memory', 'telegram_read'} - NEW_PERMISSIONS
 SERVER_PERMISSIONS = VPS_PERMISSIONS - MIHOMO
 DEFAULTS = {
     'owner': list(PERMISSIONS),
@@ -26,6 +32,28 @@ EXPANSIONS = {
 
 
 def migrate_settings(settings):
+    version=settings.get('role_policy_version',1)
+    _migrate_legacy_settings(settings)
+    if version<4:
+        policies=settings.get('role_permissions',{})
+        if isinstance(policies,dict):
+            for name in ('owner','administrator','moderator','user'):
+                grants=policies.get(name)
+                if (isinstance(grants,list) and all(isinstance(key,str) for key in grants)
+                        and len(grants)==len(set(grants)) and set(grants)==set(DEFAULTS[name])-NEW_PERMISSIONS):
+                    policies[name]=list(DEFAULTS[name])
+    if version<5:
+        policies=settings.get('role_permissions',{})
+        if isinstance(policies,dict):
+            for name in ('owner','administrator'):
+                grants=policies.get(name)
+                if (isinstance(grants,list) and all(isinstance(key,str) for key in grants)
+                        and len(grants)==len(set(grants)) and set(grants)==set(DEFAULTS[name])-SKILL_PERMISSIONS):
+                    policies[name]=list(DEFAULTS[name])
+    settings['role_policy_version']=5
+
+
+def _migrate_legacy_settings(settings):
     # Fixed roles saved before terminal_read was introduced remain valid.
     # Only the exact previous fixed policy is upgraded; custom roles and
     # malformed/incomplete policies must still go through strict validation.
@@ -35,8 +63,8 @@ def migrate_settings(settings):
             grants = policies.get(name)
             if (isinstance(grants, list) and all(isinstance(key, str) for key in grants)
                     and len(grants) == len(set(grants))
-                    and set(grants) == set(DEFAULTS[name]) - {'terminal_read'}):
-                policies[name] = list(DEFAULTS[name])
+                    and set(grants) == set(DEFAULTS[name]) - NEW_PERMISSIONS - {'terminal_read'}):
+                policies[name] = [key for key in DEFAULTS[name] if key not in NEW_PERMISSIONS]
     if settings.get('role_policy_version', 1) >= 2:
         settings['role_policy_version'] = 3
         return
@@ -86,6 +114,7 @@ def role(account):
 
 def legacy(account):
     grants = set()
+    if role(account)!='guest':grants.update(COMMUNITY)
     if account.get('bot_access') or account.get('bot_chat_access'): grants.update(('chat', 'model_select'))
     if account.get('bot_access') or account.get('vps_access'): grants.update(('server_read', 'server_manage'))
     if account.get('bot_access'): grants.update(set(PERMISSIONS) - {'roles_manage', 'telegram_read'})
@@ -110,11 +139,11 @@ def account_grants(settings, account):
         grants.discard('roles_manage')
     enabled = products(account)
     if 'mihomo' not in enabled: grants -= MIHOMO
-    if 'assistant' not in enabled: grants &= MIHOMO
+    if 'assistant' not in enabled: grants &= MIHOMO | NEW_PERMISSIONS
     # Templates and individual overrides cannot grant infrastructure access to
     # a non-administrative role (including legacy accounts).
     if role(account) not in ('owner', 'administrator'):
-        ceiling = USER_ALLOWED | ({'subscription_quota', 'subscription_speed', 'subscription_expiry'} if role(account) == 'moderator' else set())
+        ceiling = USER_ALLOWED | (COMMUNITY_MANAGE | {'subscription_quota', 'subscription_speed', 'subscription_expiry'} if role(account) == 'moderator' else set())
         grants &= ceiling
     return grants
 

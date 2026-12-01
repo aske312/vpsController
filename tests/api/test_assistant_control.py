@@ -71,6 +71,7 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual((root / 'telegram_guarded.py').read_bytes(), (source / 'telegram_guarded.py').read_bytes())
         self.assertEqual((root / 'telegram_catalog.json').read_bytes(), (source / 'telegram_catalog.json').read_bytes())
         self.assertEqual((root / 'control_tool_schema.json').read_bytes(), (source / 'control_tool_schema.json').read_bytes())
+        self.assertEqual((root / 'skills.json').read_bytes(), (source / 'skills.json').read_bytes())
         self.assertFalse(list((root / 'vendor').rglob('*.pyc')))
         manifest = json.loads((root / 'vendor/tg-mcp-guarded/SOURCE.json').read_text())
         for name, digest in manifest['files'].items():
@@ -123,6 +124,8 @@ class AssistantTests(unittest.TestCase):
         extension = control.directory(api) / 'ai-agent' / (saved['revision'] + '.nodera.json')
         value = json.loads(extension.read_text(encoding='utf-8'))
         value['role_policy_version'] = 2
+        for name in roles.ROLES:
+            value['role_permissions'][name] = [key for key in value['role_permissions'][name] if key not in roles.NEW_PERMISSIONS]
         for name in ('owner', 'administrator'):
             value['role_permissions'][name].remove('terminal_read')
         control.operations.atomic_json(extension, value)

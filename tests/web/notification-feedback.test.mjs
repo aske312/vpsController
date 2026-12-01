@@ -4,6 +4,20 @@ import { notificationFixture } from './notification-fixture.mjs';
 import { notificationTarget, subscribeNotificationTarget } from '../../src/shared/notifications/notification-target.ts';
 import { createNotificationStore } from '../../src/shared/notifications/store.ts';
 
+test('a reusable campaign notification updates in place and retains the current send start time', () => {
+  const { api, store } = notificationFixture({});
+  const notify=api.useNotifier('nodera-campaigns','Рассылки');
+  notify.operation('template','Рассылка','running','В очереди',undefined,1000);
+  notify.operation('template','Рассылка','success','Доставлено',undefined,1000);
+  assert.equal(store.getSnapshot().length,1);
+  assert.equal(store.getSnapshot()[0].startedAt,1000);
+  store.dismiss(store.getSnapshot()[0].id);
+  notify.operation('template','Рассылка','running','В очереди',undefined,2000);
+  assert.equal(store.getSnapshot().length,1);
+  assert.equal(store.getSnapshot()[0].startedAt,2000);
+  assert.equal(store.getSnapshot()[0].state,'running');
+});
+
 test('screen and modal publishers share one recovery notice and retain it until all owners recover', () => {
   const store = createNotificationStore(), page = Symbol('page'), dialog = Symbol('dialog');
   const recovery = { id: 'notice:mihomo:recovery', source: 'mihomo', title: 'Восстановление Mihomo', message: 'Снимок сохранён', state: 'unknown', kind: 'message', action: { label: 'Восстановить Mihomo', run() {} } };

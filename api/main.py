@@ -53,7 +53,12 @@ import assistant_privacy
 import assistant_personalization
 import assistant_contacts
 import assistant_campaigns
+import assistant_campaign_schedule
 import assistant_support
+import assistant_support_delivery
+import assistant_campaign_delivery
+import assistant_access_notifications
+import telegram_alerts
 import assistant_commands
 import assistant_chat_commands
 import assistant_bot_history
@@ -140,6 +145,7 @@ async def lifespan(_: FastAPI):
     owner_alert_task = None
     access_notice_task = None
     campaign_task = None
+    support_task = None
     chat_queue_task = None
     # Linux is the supported server runtime. Importing the API starts no threads.
     if platform.system() == "Linux":
@@ -149,16 +155,18 @@ async def lifespan(_: FastAPI):
         metrics_monitor = MetricsMonitor(metrics_history_store, collect_system_resources)
         metrics_monitor.start()
         component_health_task = asyncio.create_task(component_checks.monitor(sys.modules[__name__]))
-        import telegram_alerts
         owner_alert_task = asyncio.create_task(telegram_alerts.monitor(sys.modules[__name__]))
-        import assistant_access_notifications
         access_notice_task = asyncio.create_task(assistant_access_notifications.monitor(sys.modules[__name__]))
-        import assistant_campaign_delivery
         campaign_task = asyncio.create_task(assistant_campaign_delivery.monitor(sys.modules[__name__]))
+        support_task = asyncio.create_task(assistant_support_delivery.monitor(sys.modules[__name__]))
         chat_queue_task = asyncio.create_task(assistant_jobs.monitor(sys.modules[__name__]))
     try:
         yield
     finally:
+        if support_task is not None:
+            support_task.cancel()
+            try: await support_task
+            except asyncio.CancelledError: pass
         if campaign_task is not None:
             campaign_task.cancel()
             try: await campaign_task
@@ -769,10 +777,32 @@ def support_update(identity: str, payload: assistant_support.Update, _: None = D
     return assistant_support.update(sys.modules[__name__], identity, payload)
 
 
+@app.get('/api/assistant/support/{identity}')
+def support_thread(identity: str, before: int = Query(default=0, ge=0), _: None = Depends(require_token)) -> dict:
+    return assistant_support.thread(sys.modules[__name__], identity, before)
+
+
+@app.post('/api/assistant/support/{identity}/reply')
+def support_reply(identity: str, payload: assistant_support.Reply, _: None = Depends(require_token)) -> dict:
+    return assistant_support.reply(sys.modules[__name__], identity, payload)
+
+
+@app.get('/api/assistant/support/{identity}/messages/{message}')
+def support_message(identity: str, message: str, _: None = Depends(require_token)) -> dict:
+    return assistant_support.get_message(sys.modules[__name__], identity, message)
+
+
+@app.post('/api/assistant/support/{identity}/messages/{message}/attachments/{index}')
+def support_download(identity: str, message: str, index: int, _: None = Depends(require_token)) -> dict:
+    import assistant_support_delivery
+    return assistant_support_delivery.download(sys.modules[__name__], identity, message, index)
+
+
 @app.post('/api/assistant/bot-support')
-def support_input(payload: assistant_contacts.ProfileDialog, settings: dict = Depends(require_nodera_bot_transport),
+def support_input(payload: assistant_support.Input, settings: dict = Depends(require_nodera_bot_transport),
                   actor: str = Header(default='', alias='X-MCP-Actor')) -> dict:
-    return assistant_support.dialog(sys.modules[__name__], settings, actor, payload.text, payload.request_id)
+    return assistant_support.dialog(sys.modules[__name__], settings, actor, payload.text, payload.request_id,
+                                    [file.model_dump() for file in payload.attachments],payload.reply_to,payload.in_dialog,payload.ticket_hint)
 
 
 @app.post('/api/assistant/campaigns')
@@ -781,8 +811,8 @@ def campaign_save(payload: assistant_campaigns.Draft, _: None = Depends(require_
 
 
 @app.get('/api/assistant/campaigns/{identity}')
-def campaign_detail(identity: str, offset: int = Query(default=0, ge=0, le=100000), _: None = Depends(require_token)) -> dict:
-    return assistant_campaigns.detail(sys.modules[__name__], identity, offset)
+def campaign_detail(identity: str, offset: int = Query(default=0, ge=0, le=100000), history_offset: int = Query(default=0, ge=0, le=100000), _: None = Depends(require_token)) -> dict:
+    return assistant_campaigns.detail(sys.modules[__name__], identity, offset, history_offset)
 
 
 @app.post('/api/assistant/campaigns/{identity}/preview')
@@ -798,6 +828,16 @@ def campaign_send(identity: str, payload: assistant_campaigns.Launch, _: None = 
 @app.post('/api/assistant/campaigns/{identity}/close')
 def campaign_close(identity: str, _: None = Depends(require_token)) -> dict:
     return assistant_campaigns.close(sys.modules[__name__], identity)
+
+
+@app.post('/api/assistant/campaigns/{identity}/schedule')
+def campaign_schedule(identity: str, payload: assistant_campaign_schedule.Configure, _: None = Depends(require_token)) -> dict:
+    return assistant_campaign_schedule.configure(sys.modules[__name__], identity, payload)
+
+
+@app.delete('/api/assistant/campaigns/{identity}/schedule')
+def campaign_pause(identity: str, payload: assistant_campaigns.Revision, _: None = Depends(require_token)) -> dict:
+    return assistant_campaign_schedule.pause(sys.modules[__name__], identity, payload)
 
 
 @app.delete('/api/assistant/campaigns/{identity}')

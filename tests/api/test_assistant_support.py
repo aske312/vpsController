@@ -24,7 +24,7 @@ class SupportTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.env = types.SimpleNamespace(DATA_DIR=self.root)
-        self.settings = {'bot_token': '123456:synthetic', 'accounts': []}
+        self.settings = {'bot_token': '123456:synthetic', 'accounts': [{'telegram_id':22,'role':'user'},{'telegram_id':33,'role':'user'}]}
         self.enterContext(patch.object(control, 'read', side_effect=lambda _: self.settings))
         contacts.save_profile(self.env, self.settings, '22', {'snapshot': {'name': 'Мария', 'username': 'maria'}})
 
@@ -163,7 +163,7 @@ class SupportTests(unittest.TestCase):
             settings = {**self.settings, 'control_token': 'synthetic', 'modules': {'nodera-bot': True, 'ai-agent': False}}
 
             async def identify(settings, sender):
-                bot.access_details.set({'permissions': [], 'products': [], 'sections': {},
+                bot.access_details.set({'permissions': ['support_create','support_reply','support_attachments'], 'products': [], 'sections': {},
                                         'support_dialog': support.pending_dialog(api, settings, str(sender['id']))})
                 bot.profile_state.set('done')
                 return False
@@ -227,7 +227,7 @@ class BotSupportTests(unittest.IsolatedAsyncioTestCase):
             bot.access_details.reset(detail)
 
     async def test_guest_support_text_uses_ticket_endpoint_without_ai(self):
-        detail = bot.access_details.set({'permissions': [], 'sections': {}, 'support_dialog': True})
+        detail = bot.access_details.set({'permissions': ['support_create','support_reply'], 'sections': {}, 'support_dialog': True})
         view = bot.command_view.set(None)
         client = AsyncMock()
         client.post.return_value = types.SimpleNamespace(status_code=200, json=lambda: {'text': 'Проверьте заявку', 'buttons': []})
@@ -242,7 +242,7 @@ class BotSupportTests(unittest.IsolatedAsyncioTestCase):
             bot.access_details.reset(detail); bot.command_view.reset(view)
 
     async def test_support_command_is_available_to_guest_and_menu_exits_draft(self):
-        detail = bot.access_details.set({'permissions': [], 'sections': {}, 'support_dialog': True})
+        detail = bot.access_details.set({'permissions': ['support_create','support_reply'], 'sections': {}, 'support_dialog': True})
         view = bot.command_view.set(None)
         try:
             with patch.object(bot, 'server_command', AsyncMock(return_value='Техподдержка')) as command:

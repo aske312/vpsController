@@ -37,7 +37,8 @@ def capabilities(api, settings, actor):
             'sections': {'subscription': active, 'subscription_setup': 'mihomo' in products and 'subscription_read' in grants and not linked,
                          'telegram': 'telegram_read' in grants, 'ai': 'assistant' in products and 'chat' in grants,
                          'server': bool(grants & {'server_read','server_manage','diagnostics','logs_read','network_read','security_read'}),
-                         'admin': 'subscriptions_admin' in grants}}
+                         'admin': 'subscriptions_admin' in grants,
+                         'support':bool(grants & {'support_create','support_reply'}), 'campaigns':'campaign_receive' in grants}}
 
 
 def button(text, command=None, url=None):

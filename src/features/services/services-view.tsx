@@ -167,11 +167,11 @@ export function ServicesDashboard({
         </header>
 
         <div className="servicesOperationsGrid">
-        <section className="servicesLog">
-          <div className="operationsTitle">
+        <details className="servicesLog">
+          <summary className="operationsTitle">
             <p className="eyebrow">LOG MANAGEMENT</p>
             <h3>Журналы</h3>
-          </div>
+          </summary>
           <div className="operationsBody"><div className="servicesLogControls">
             <label className="opsField toggle">
               <span title="Сохранять журналы после перезагрузки">На диске</span>
@@ -196,12 +196,12 @@ export function ServicesDashboard({
             <button type="button" className="servicePrimary" onClick={onSaveLogging} disabled={serviceBusy || !loggingDraft}>Сохранить</button>
             <button type="button" className="serviceDanger" onClick={onClearLogs} disabled={serviceBusy}>Очистить</button>
           </div>
-        </section>
+        </details>
 
-        <section className="servicesLog servicesMetrics">
-          <div className="operationsTitle">
+        <details className="servicesLog servicesMetrics">
+          <summary className="operationsTitle">
             <p className="eyebrow">METRICS HISTORY</p><h3>История метрик VPS</h3>
-          </div>
+          </summary>
           <div className="operationsBody">
           {metricsSettings?.trimmed_at && <p>Часть старых измерений удалена по дисковому лимиту.</p>}
           {metricsSettings && metricsDraft && metricsSettings.revision !== metricsDraft.revision && <NotificationNotice id="metrics:conflict" title="Хранение метрик" message="Настройки изменились на сервере. Ваши правки сохранены в форме; отмените их, чтобы загрузить актуальные значения." action={{ label: "Сбросить правки", disabled: busy, run: onResetMetrics }} />}
@@ -218,16 +218,14 @@ export function ServicesDashboard({
               <button type="button" className="servicePrimary" onClick={onSaveMetrics} disabled={busy || !metricsDraft || metricsSettings?.revision !== metricsDraft.revision}>Сохранить</button>
               <button type="button" className="servicePrimary ghost" onClick={onResetMetrics} disabled={busy || !metricsSettings}>Сбросить</button>
           </div>
-        </section>
+        </details>
 
         {operationHistorySettings}
-        <section className="servicesMaintenance">
-          <header className="servicesMaintenanceHead">
-            <div className="operationsTitle">
+        <details className="servicesMaintenance">
+          <summary className="operationsTitle">
               <p className="eyebrow">MAINTENANCE</p>
               <h3>Плановые задачи</h3>
-            </div>
-          </header>
+          </summary>
           <div className="operationsBody">
           {services?.automation_recovery_required && <NotificationNotice id="automation:recovery" title="Восстановление расписаний" state="unknown" message="Предыдущее применение расписаний не завершено. Снимок восстановления сохранён. Отображаемые настройки могут отличаться от состояния служб." action={{ label: "Восстановить расписания", disabled: serviceBusy, run: onRecoverAutomation }} />}
 
@@ -240,7 +238,7 @@ export function ServicesDashboard({
             <button type="button" className="servicePrimary" onClick={onSaveAutomation} disabled={serviceBusy || services?.automation_recovery_required}>Сохранить</button>
           </div>
           </div>
-        </section>
+        </details>
         </div>
       </article>
     </section>

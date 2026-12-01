@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from tests.api.support import manager
 from tests.api import test_subscription_formats as fixtures
+from relay_private_transport import RelayNotVerified
 
 
 class SubscriptionDeliveryTests(unittest.TestCase):
@@ -97,3 +98,45 @@ class SubscriptionDeliveryTests(unittest.TestCase):
             self.assertEqual(manager.subscription_delivery('profile'), {})
             manager.record_subscription_delivery('profile', 'phone')
         self.assertEqual(file.read_bytes(), damaged)
+
+    def test_unverified_route_retries_read_only_render_and_signs_the_partial_body(self):
+        original=json.dumps(manager.normalize_profile(self.store[0])['connections'],sort_keys=True)
+        body='proxies:\n  - {name: Germany, type: tuic, server: 192.0.2.5, port: 443}\n'
+        def render(profile,device,**options):
+            if options.get('unavailable_relays') is None:raise RelayNotVerified('private-debug-secret')
+            options['unavailable_relays'].add('Moscow TUIC')
+            return body,'yaml'
+        for path in ('/s/test-token','/api/mihomo/subscriptions/test-token'):
+            with patch.object(manager,'render_client_profile',side_effect=render) as export,patch.object(manager.subscription_signing,'proof_headers',return_value={'X-Subscription-Proof':'signed'}) as sign:
+                response=self.client.get(path,headers={'User-Agent':'Mihomo/1.19'})
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(response.text,body)
+            self.assertEqual(response.headers['X-Subscription-Warning'],'relay_not_verified')
+            self.assertEqual(response.headers['X-Subscription-Omitted-Nodes'],'1')
+            self.assertEqual(sign.call_args.args[1],body.encode())
+            self.assertEqual(export.call_count,2)
+            self.assertNotIn('private-debug-secret',response.text)
+        self.assertEqual(json.dumps(self.store[0]['connections'],sort_keys=True),original)
+
+    def test_no_usable_routes_returns_retryable_503_without_recording_delivery(self):
+        def render(profile,device,**options):
+            if options.get('unavailable_relays') is None:raise RelayNotVerified('private-debug-secret')
+            options['unavailable_relays'].add('Moscow TUIC')
+            return 'proxies: []\nproxy-groups: [{name: VPN, type: select, proxies: [REJECT]}]\n','yaml'
+        with patch.object(manager,'render_client_profile',side_effect=render):
+            response=self.client.get('/s/test-token',headers={'User-Agent':'Mihomo/1.19'})
+        self.assertEqual(response.status_code,503)
+        self.assertEqual(response.headers['Retry-After'],'60')
+        self.assertEqual(manager.subscription_delivery('profile'),{})
+        self.assertNotIn('private-debug-secret',response.text)
+
+    def test_removed_unknown_protected_host_is_omitted_in_partial_export_only(self):
+        connection={'id':'blocked','settings':{'relay_host_id':'a'*32}}
+        healthy={'id':'healthy','settings':{}}
+        control=type('Control',(),{'read':lambda self:{'hosts':[]}})()
+        with patch.object(manager,'relay_connection_control',return_value=control),patch('relay_private_transport.active',side_effect=RelayNotVerified('unverified')):
+            with self.assertRaises(RelayNotVerified):manager.with_relay_labels([connection,healthy])
+            unavailable=set()
+            result=manager.with_relay_labels([connection,healthy],unavailable=unavailable)
+        self.assertEqual([row['id'] for row in result],['healthy'])
+        self.assertEqual(unavailable,{'blocked'})

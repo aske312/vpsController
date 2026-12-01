@@ -15,6 +15,32 @@ runner = fixtures.runner
 
 
 class ScopeTests(unittest.TestCase):
+    def test_support_attachment_tool_requires_current_rights_and_vps_scope(self):
+        import assistant_support_delivery
+        value=control.read(api)
+        value['accounts'][0].update(role='moderator',products=['assistant'],permission_overrides={'support_read':True})
+        control.store(api,value)
+        body={'identity':'a'*32,'message':'b'*32,'index':0}
+        with patch.object(assistant_support_delivery,'download',return_value={'name':'fixture.txt'}) as download:
+            self.assertEqual(self.tool('nodera_support_file','vps-controller-mcp',actor='11',body=body).status_code,403)
+            download.assert_not_called()
+            value['accounts'][0]['permission_overrides']['support_files_read']=True
+            control.store(api,value)
+            self.assertEqual(self.tool('nodera_support_file','vps-controller-mcp',actor='11',body=body).status_code,200)
+            self.assertEqual(self.tool('nodera_support_file','mihomo-mcp',actor='11',body=body).status_code,403)
+            download.assert_called_once()
+
+    def test_operator_can_read_support_without_infrastructure_or_cross_scope_access(self):
+        value=control.read(api)
+        value['accounts'][0].update(role='moderator',products=['assistant'],permission_overrides={'support_read':True})
+        control.store(api,value)
+        response=self.tool('nodera_support','vps-controller-mcp',actor='11',body={'action':'list'})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()['items'],[])
+        self.assertEqual(self.tool('vps_overview','vps-controller-mcp',actor='11').status_code,403)
+        self.assertEqual(self.tool('nodera_support','mihomo-mcp',actor='11',body={'action':'list'}).status_code,403)
+        self.assertEqual(self.tool('nodera_campaigns','vps-controller-mcp',actor='11',body={'action':'list'}).status_code,403)
+
     payload = fixtures.AssistantTests.payload
     save = fixtures.AssistantTests.save
 
