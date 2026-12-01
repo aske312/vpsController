@@ -3,12 +3,15 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
+import { createNotificationStore } from '../../src/shared/notifications/store.ts';
 
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree?.props ? [tree, ...nodes(tree.props.children)] : [];
 const text = tree => Array.isArray(tree) ? tree.map(text).join('') : tree?.props ? text(tree.props.children) : String(tree ?? '');
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 function mount({ ready = true, rejectSend = false, eligible = true } = {}) {
-  let cursor = 0, saved;
+  let cursor = 0, saved, sequence = 0;
+  const runs = [], store = createNotificationStore();
+  const notifier = { success(){}, error(){}, operation(id,title,state,message,recheck,startedAt){store.upsert({id:`operation:nodera-campaigns:${id}`,source:'nodera-campaigns',title,state,message,kind:'operation',startedAt,action:state==='unknown'?{label:'Проверить результат',run:recheck}:undefined});} };
   const slots = [], effects = [], writes = [], dirty = [], notifications = [];
   const same = (a,b) => a && b && a.length === b.length && a.every((v,i) => Object.is(v,b[i]));
   const hooks = {
@@ -20,19 +23,20 @@ function mount({ ready = true, rejectSend = false, eligible = true } = {}) {
   const Dialog = () => null, actual = createRequire(import.meta.url), exported = {};
   const source = readFileSync(new URL('../../src/features/assistant/telegram-campaigns.tsx',import.meta.url),'utf8');
   const compiled = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  new Function('require','exports',compiled)(name => name === 'react' ? hooks : name.endsWith('.css') ? {} : name === './nodera-settings' ? {SettingsDialog:Dialog} : name === './chat-icon' ? {ChatIcon:()=>null} : name.endsWith('/notification-center') ? {useNotifier:()=>({success(){}}),usePageError(source,title,message){notifications.push(message);},NotificationNotice:()=>null} : actual(name),exported);
+  new Function('require','exports',compiled)(name => name === 'react' ? hooks : name.endsWith('.css') ? {} : name === './nodera-settings' ? {SettingsDialog:Dialog} : name === './chat-icon' ? {ChatIcon:()=>null} : name.endsWith('/notification-center') ? {useNotifier:()=>notifier,usePageError(source,title,message){notifications.push(message);},NotificationNotice:()=>null} : actual(name),exported);
   const recipients = [{telegram_id:22,name:'Мария',eligible,subscriber:true}];
   const request = async (path,options) => {
-    if (!options?.method) return path === '/assistant/campaigns' ? {ready,recipients,items:saved?[saved]:[]} : saved;
+    const root=()=>saved&&({...saved,run_count:runs.length,latest_run:runs.at(-1),history_total:runs.length,history:[...runs].reverse()});
+    if (!options?.method) return path === '/assistant/campaigns' ? {ready,recipients,items:saved?[root()]:[]} : runs.find(run=>path.split('?')[0].endsWith(run.id))??root();
     const body = options.body && JSON.parse(options.body); writes.push({path,body});
     if (path === '/assistant/campaigns') return saved = {...body,revision:1,state:'draft',delivery_counts:{},step_counts:{},pending_steps:0,unconfirmed_closes:0,respondents:0,completed_responses:0,answer_total:0,results:[],recipient_count:0};
     if (path.endsWith('/preview')) return {campaign:saved,confirmation:'a'.repeat(32),recipients,excluded:[]};
-    if (path.endsWith('/send')) { if (rejectSend) throw new Error('Соединение потеряно'); return {...saved,state:'active'}; }
+    if (path.endsWith('/send')) { if (rejectSend) throw new Error('Соединение потеряно'); const run={...saved,id:String(++sequence).padStart(32,'0'),source_id:saved.id,state:'active',pending_steps:1,recipient_count:1,delivery_counts:{pending:1},created_at:1800000000+sequence};runs.push(run);return run; }
     if (path.endsWith('/schedule')) return saved={...saved,schedule:{...body.schedule,enabled:options.method!=='DELETE',next_at:body.schedule?.first_at,last_error:''}};
     throw new Error(path);
   };
   const props = {request,active:true,blocked:false,onDirtyChange:value=>dirty.push(value),onUpdate:async()=>{}};
-  return {writes,dirty,notifications,Dialog,props,render(){cursor=0; const tree=exported.TelegramCampaigns(props); effects.splice(0).forEach(fn=>fn()); return tree;},close(){slots.forEach(slot=>slot?.cleanup?.());}};
+  return {writes,dirty,notifications,store,Dialog,props,complete(counts={sent:1}){Object.assign(runs.at(-1),{state:'completed',pending_steps:0,delivery_counts:counts});},render(){cursor=0; const tree=exported.TelegramCampaigns(props); effects.splice(0).forEach(fn=>fn()); return tree;},close(){slots.forEach(slot=>slot?.cleanup?.());}};
 }
 function button(tree,label) { return nodes(tree).find(node=>node.type==='button' && !node.props['aria-label'] && text(node)===label); }
 function field(tree,label) { return nodes(nodes(tree).find(node=>node.type==='label' && text(node).startsWith(label))).find(node=>['input','textarea','select'].includes(node.type)); }
@@ -167,5 +171,29 @@ test('zero eligible recipients explain the disabled sending action while saving 
     assert.equal(button(view.render(),'Сохранить заготовку').props.disabled,false);
     assert.ok(text(view.render()).includes('Нет доступных получателей'));
     assert.equal(view.writes.length,0);
+  }finally{view.close();}
+});
+
+test('repeat sends keep one list item, expose their history and update one notification',async()=>{
+  const view=mount();try {
+    await edit(view);button(view.render(),'Отправить сейчас').props.onClick();await flush();
+    nodes(view.render()).find(node=>node.type===view.Dialog).props.submit();await flush();view.render();
+    assert.equal(nodes(view.render()).filter(node=>node.props.className==='campaignHistoryItem').length,1);
+    const identity=view.store.getVisibleSnapshot()[0].id;
+    assert.equal(view.store.getVisibleSnapshot()[0].state,'running');
+    view.complete();view.props.active=false;view.render();view.props.active=true;view.render();await flush();view.render();
+    assert.equal(view.store.getVisibleSnapshot()[0].state,'success');
+    button(view.render(),'Отправить сейчас').props.onClick();await flush();
+    nodes(view.render()).find(node=>node.type===view.Dialog).props.submit();await flush();view.render();
+    assert.equal(view.writes.filter(write=>write.path==='/assistant/campaigns').length,1);
+    assert.equal(nodes(view.render()).filter(node=>node.props.className==='campaignHistoryItem').length,1);
+    assert.equal(nodes(view.render()).filter(node=>node.props.className==='campaignRunRow').length,2);
+    assert.equal(view.store.getVisibleSnapshot().length,1);
+    assert.equal(view.store.getVisibleSnapshot()[0].id,identity);
+    assert.equal(view.store.getVisibleSnapshot()[0].state,'running');
+    view.complete({unknown:1});view.props.active=false;view.render();view.props.active=true;view.render();await flush();view.render();
+    assert.equal(view.store.getVisibleSnapshot()[0].state,'unknown');
+    assert.match(view.store.getVisibleSnapshot()[0].message,/Не подтверждено: 1/);
+    assert.equal(view.store.getVisibleSnapshot().length,1);
   }finally{view.close();}
 });

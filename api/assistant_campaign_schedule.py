@@ -72,8 +72,8 @@ def next_after(config, now):
 def start_run(api, db, row, recipients, token, now):
     existing = db.execute('SELECT run FROM campaign_runs WHERE source=? AND token=?', (row['id'], token)).fetchone()
     if existing: return existing['run']
-    if db.execute('SELECT COUNT(*) FROM campaigns WHERE bot=?', (row['bot'],)).fetchone()[0] >= campaigns.MAX_CAMPAIGNS:
-        raise HTTPException(409, 'Удалите старые завершённые рассылки: достигнут лимит истории')
+    if db.execute('SELECT COUNT(*) FROM campaign_runs r JOIN campaigns c ON c.id=r.source WHERE c.bot=?', (row['bot'],)).fetchone()[0] >= campaigns.MAX_RUNS:
+        raise HTTPException(409, 'Очистите старые отправки: достигнут лимит истории')
     identity = uuid.uuid4().hex
     config = {**campaigns.definition(api, row), 'id': identity, 'reusable': False}
     db.execute('''INSERT INTO campaigns(id,bot,definition,kind,state,revision,created,updated,audience)
@@ -97,8 +97,10 @@ def configure(api, identity, payload):
         if existing and existing['confirmation'] == payload.confirmation:
             if json.loads(existing['config']) != config: raise HTTPException(409, 'Откройте предварительный просмотр снова')
             return campaigns.public(api, db, row, details=True)
-        if row['state'] != 'draft' or not campaigns.definition(api, row).get('reusable'):
-            raise HTTPException(409, 'Сохраните рассылку как заготовку')
+        if db.execute('SELECT 1 FROM campaign_runs WHERE run=?', (identity,)).fetchone():
+            raise HTTPException(409, 'Настройте расписание исходной рассылки')
+        if row['state'] != 'draft' and not db.execute('SELECT 1 FROM campaign_repeat_previews WHERE campaign=? AND confirmation=?', (identity, payload.confirmation)).fetchone():
+            raise HTTPException(409, 'Откройте новый предварительный просмотр для расписания')
         selected, _ = campaigns.audience_rows(api, settings, campaigns.definition(api, row))
         if (row['revision'] != payload.revision or row['confirmation'] != payload.confirmation
                 or not row['preview_expires'] or row['preview_expires'] < now

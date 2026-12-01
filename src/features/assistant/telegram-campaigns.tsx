@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { createApiClient } from "../../shared/lib/api-request";
 import { useNotifier, usePageError } from "../../shared/notifications/notification-center";
+import type { NotificationState } from "../../shared/notifications/store";
 import { SettingsDialog } from "./nodera-settings";
 import { ChatIcon } from "./chat-icon";
 import "./telegram-campaigns.css";
@@ -15,8 +16,10 @@ type Timing = { mode: "now" | Schedule["mode"]; firstAt: string; intervalWeeks: 
 const defaultTiming: Timing = { mode: "now", firstAt: "", intervalWeeks: 1, weekdays: [0, 1, 2, 3, 4], untilAt: "" };
 type Recipient = { telegram_id: number; name: string; role: string; subscriber: boolean; eligible: boolean; excluded_reason: string };
 type Counts = Partial<Record<"pending" | "sending" | "sent" | "failed" | "unknown" | "cancelled" | "skipped", number>>;
+type Run = { id: string; state: "draft" | "active" | "completed" | "closed"; created_at: number; recipient_count: number; delivery_counts: Counts; pending_steps: number };
 type Campaign = Draft & { state: "draft" | "active" | "completed" | "closed"; created_at: number; updated_at: number;
   schedule?: Schedule & { enabled: boolean; next_at: number | null; last_at: number | null; last_error: string }; source_id?: string; run_count?: number;
+  latest_run?: Run | null; history?: Run[]; history_total?: number;
   recipient_count: number; delivery_counts: Counts; step_counts: Counts; pending_steps: number; unconfirmed_closes: number;
   respondents: number; completed_responses: number; answer_total: number; answers_offset?: number;
   results: { answered: number; counts: number[] }[];
@@ -36,10 +39,18 @@ const newQuestion = (): Question => ({ kind: "choice", text: "", options: ["", "
 const editable = (value: Draft): Draft => ({ id: value.id, revision: value.revision, kind: value.kind, title: value.title, text: value.text,
   audience: value.audience, questions: value.questions, reusable: value.reusable ?? false });
 const date = (value: number) => new Date(value * 1000).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
+const sendDate = (value: number) => new Date(value * 1000).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "medium" });
 const scheduleDate = (value: number, timezone: string) => new Date(value * 1000).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short", timeZone: timezone });
 const scheduleNames = { once: "Один раз", daily: "Ежедневно", weekly: "Еженедельно", custom: "Своё расписание" };
+const runFeedback = (run: Run): { state: NotificationState; message: string } => {
+  const counts = run.delivery_counts;
+  const state = run.pending_steps > 0 ? "running" : counts.unknown ? "unknown" : counts.failed ? "error" : run.state === "closed" ? "cancelled" : counts.sent ? "success" : counts.cancelled ? "cancelled" : "info";
+  const message = `Отправлено: ${counts.sent ?? 0}/${run.recipient_count}${run.pending_steps ? ` · В очереди: ${run.pending_steps}` : ""}${counts.failed ? ` · Ошибок: ${counts.failed}` : ""}${counts.unknown ? ` · Не подтверждено: ${counts.unknown}` : ""}${counts.skipped ? ` · Пропущено: ${counts.skipped}` : ""}${counts.cancelled ? ` · Отменено: ${counts.cancelled}` : ""}`;
+  return { state, message };
+};
+const runLabel = (run: Run) => ({ running: "Отправляется", unknown: "Результат не подтверждён", error: "Есть ошибки доставки", success: "Доставлено", cancelled: "Остановлена", info: "Отправка завершена" })[runFeedback(run).state];
 const weekdayNames = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-const campaignState = (item: Campaign) => item.schedule?.enabled ? "По расписанию" : item.state === "draft" && item.reusable ? "Заготовка" : stateNames[item.state];
+const campaignState = (item: Campaign) => item.schedule?.enabled ? "По расписанию" : item.latest_run ? runLabel(item.latest_run) : item.state === "draft" && item.reusable ? "Заготовка" : stateNames[item.state];
 const presets = {
   maintenance: { label: "Плановые работы", title: "Плановые работы", text: "Запланированы технические работы.\n\nКогда: [укажите дату и время]\nОжидаемая длительность: [укажите длительность]\n\nВо время работ возможны кратковременные перерывы подключения." },
   update: { label: "Обновление сервиса", title: "Обновление сервиса", text: "Мы обновили сервис.\n\nЧто изменилось: [перечислите изменения]\nЧто нужно сделать: [укажите действия пользователя или напишите, что ничего не требуется]" },
@@ -63,7 +74,22 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
   const [historySearch, setHistorySearch] = useState("");
   const [historyFilter, setHistoryFilter] = useState<"all" | "templates" | "scheduled" | "runs">("all");
   const [offset, setOffset] = useState(0);
+  const [historyOffset, setHistoryOffset] = useState(0);
+  const [originalResult, setOriginalResult] = useState(false);
+  const [tracking, setTracking] = useState(false);
   const writing = useRef(false);
+  const watched = useRef(new Set<string>());
+  const publishedAt = useRef(new Map<string, number>());
+  const publishRun = useCallback((root: string, title: string, run: Run) => {
+    if ((publishedAt.current.get(root) ?? 0) > run.created_at) return;
+    publishedAt.current.set(root, run.created_at);
+    const feedback = runFeedback(run);
+    const recheck = () => { void request<Campaign>(`/assistant/campaigns/${run.id}`).then(value => {
+      const current = runFeedback(value);
+      notify.operation(root, `Рассылка «${title}»`, current.state, current.message, recheck, run.created_at * 1000);
+    }).catch(cause => notify.error(cause instanceof Error ? cause.message : "Результат недоступен")); };
+    notify.operation(root, `Рассылка «${title}»`, feedback.state, feedback.message, recheck, run.created_at * 1000);
+  }, [notify, request]);
   const dirty = Boolean(editor && JSON.stringify(editor) !== baseline || delivery);
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
   usePageError("nodera-campaigns", "Рассылки Telegram", active ? error : "");
@@ -72,21 +98,33 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
     setOverview(result);
   }, [request]);
   useEffect(() => {
-    if (!active) return;
+    if (!active && !tracking) return;
     let current = true;
-    void request<Overview>("/assistant/campaigns", { cache: "no-store" }).then(value => { if (current) { setOverview(value); setError(""); } },
-      cause => { if (current) setError(cause instanceof Error ? cause.message : "Рассылки недоступны"); });
-    return () => { current = false; };
-  }, [active, request]);
+    let inFlight = false;
+    const refresh = () => { if (inFlight) return; inFlight = true;
+    void request<Overview>("/assistant/campaigns", { cache: "no-store" }).then(value => { if (current) { setOverview(value); } },
+      cause => { if (current) setError(cause instanceof Error ? cause.message : "Рассылки недоступны"); })
+      .finally(() => { inFlight = false; }); };
+    refresh(); const timer = setInterval(refresh, 5000);
+    return () => { current = false; clearInterval(timer); };
+  }, [active, tracking, request]);
+  useEffect(() => {
+    for (const item of overview?.items ?? []) {
+      if (item.latest_run && (watched.current.has(item.id) || item.latest_run.pending_steps > 0)) {
+        watched.current.add(item.id); publishRun(item.id, item.title, item.latest_run);
+      }
+    }
+    if (overview) setTracking(overview.items.some(item => watched.current.has(item.id) && Boolean(item.latest_run?.pending_steps)));
+  }, [overview, publishRun]);
   useEffect(() => {
     if (!active || !selection || editor) return;
     let current = true;
-    const refresh = () => { void request<Campaign>(`/assistant/campaigns/${selection}?offset=${offset}`, { cache: "no-store" }).then(
+    const refresh = () => { void request<Campaign>(`/assistant/campaigns/${selection}?offset=${offset}&history_offset=${historyOffset}`, { cache: "no-store" }).then(
       value => { if (current) { setDetail(value); setError(""); setOverview(old => old && ({ ...old, items: old.items.map(item => item.id === value.id ? value : item) })); } },
       cause => { if (current) setError(cause instanceof Error ? cause.message : "Результаты недоступны"); }); };
     refresh(); const timer = setInterval(refresh, 5000);
     return () => { current = false; clearInterval(timer); };
-  }, [active, selection, offset, editor, request]);
+  }, [active, selection, offset, historyOffset, editor, request]);
 
   async function perform(action: () => Promise<void>) {
     if (writing.current || blocked) return;
@@ -96,6 +134,7 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
     finally { writing.current = false; setBusy(false); }
   }
   function begin(value?: Campaign, copy = false) {
+    setOriginalResult(false);
     const draft: Draft = value ? editable(value) : { id: crypto.randomUUID().replaceAll("-", ""), revision: 0,
       kind: "message", title: "", text: "", audience: { mode: "all", ids: [] }, questions: [], reusable: true };
     if (copy) { draft.id = crypto.randomUUID().replaceAll("-", ""); draft.revision = 0; draft.reusable = true; }
@@ -125,21 +164,16 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
   }
   async function openPreview(saved: Campaign, schedule?: Schedule) {
     const result = await request<Preview>(`/assistant/campaigns/${saved.id}/preview`, { method: "POST", body: JSON.stringify({ revision: saved.revision }) });
-    setDetail(saved); setSelection(saved.id); setPreview({ ...result, schedule }); setDelivery(undefined); setError("");
+    setOriginalResult(false); setDetail(saved); setSelection(saved.id); setPreview({ ...result, schedule }); setDelivery(undefined); setError("");
   }
-  async function savedDefinition(value: Campaign, reusable = false) {
-    const latest = await request<Campaign>(`/assistant/campaigns/${value.id}`, { cache: "no-store" });
-    if (latest.state === "draft" && (!reusable || latest.reusable)) return latest;
-    const definition = { ...editable(latest), reusable: latest.state === "draft" || reusable };
-    if (latest.state !== "draft") { definition.id = crypto.randomUUID().replaceAll("-", ""); definition.revision = 0; }
-    const saved = await request<Campaign>("/assistant/campaigns", { method: "POST", body: JSON.stringify(definition) });
-    await load(); return saved;
+  async function savedDefinition(value: Campaign) {
+    return request<Campaign>(`/assistant/campaigns/${value.source_id ?? value.id}`, { cache: "no-store" });
   }
   async function sendSaved(value: Campaign) {
     await openPreview(await savedDefinition(value));
   }
   async function planSaved(value: Campaign) {
-    const saved = await savedDefinition(value, true);
+    const saved = await savedDefinition(value);
     setTiming({ ...defaultTiming, mode: "once" }); setDelivery(saved);
   }
   async function reviewEditor(plan = false) {
@@ -153,8 +187,14 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
     if (!preview) return;
     const saved = await request<Campaign>(`/assistant/campaigns/${preview.campaign.id}/${preview.schedule ? "schedule" : "send"}`, { method: "POST",
       body: JSON.stringify({ revision: preview.campaign.revision, confirmation: preview.confirmation, ...(preview.schedule ? { schedule: preview.schedule } : {}) }) });
-    setPreview(undefined); setEditor(undefined); setBaseline(""); setDetail(saved); setSelection(saved.id);
-    notify.success(preview.schedule ? "Расписание сохранено" : "Рассылка поставлена в очередь"); await load();
+    const root = saved.source_id ?? saved.id;
+    setPreview(undefined); setEditor(undefined); setBaseline(""); setHistoryOffset(0); setOriginalResult(false); setSelection(root);
+    if (preview.schedule) { setDetail(saved); notify.success("Расписание сохранено"); }
+    else {
+      watched.current.add(root); setTracking(saved.pending_steps > 0); publishRun(root, saved.title, saved);
+      setDetail(root === saved.id ? saved : await request<Campaign>(`/assistant/campaigns/${root}`));
+    }
+    await load();
   }
   function questionPatch(index: number, patch: Partial<Question>) {
     setEditor(old => old && ({ ...old, questions: old.questions.map((question, i) => i === index ? { ...question, ...patch } : question) }));
@@ -163,14 +203,15 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
     setEditor(old => old && ({ ...old, kind, questions: kind === "message" ? [] : kind === "poll" ? [{ ...(old.questions[0] ?? newQuestion()), kind: "choice", options: old.questions[0]?.kind === "choice" ? old.questions[0].options : ["", ""] }] : old.questions.length ? old.questions : [newQuestion()] }));
   }
   const locked = busy || blocked;
+  const viewingResult = Boolean(detail?.source_id || originalResult);
   const names = new Map(overview?.recipients.map(item => [item.telegram_id, item.name]));
   const selectedIds = new Set(editor?.audience.ids ?? []);
   const visibleRecipients = (overview?.recipients ?? []).filter(item => `${item.name} ${item.telegram_id}`.toLowerCase().includes(search.toLowerCase()));
   const chosenCount = overview?.recipients.filter(item => item.eligible && (editor?.audience.mode === "all" || editor?.audience.mode === "subscribers" && item.subscriber || selectedIds.has(item.telegram_id))).length ?? 0;
   const recipientCount = (value: Draft) => overview?.recipients.filter(item => item.eligible && (value.audience.mode === "all" || value.audience.mode === "subscribers" && item.subscriber || value.audience.mode === "selected" && value.audience.ids.includes(item.telegram_id))).length ?? 0;
   const unavailable = !overview?.ready ? "Отправка недоступна: включите NoderaBot и обновите Nodera." : "Нет доступных получателей. Пользователь должен запустить бота и разрешить рассылки.";
-  const history = overview?.items.filter(item => item.title.toLowerCase().includes(historySearch.toLowerCase()) &&
-    (historyFilter === "all" || (historyFilter === "templates" ? item.state === "draft" : historyFilter === "scheduled" ? item.schedule?.enabled : item.state !== "draft")));
+  const history = overview?.items.filter(item => !item.source_id && item.title.toLowerCase().includes(historySearch.toLowerCase()) &&
+    (historyFilter === "all" || (historyFilter === "templates" ? item.state === "draft" : historyFilter === "scheduled" ? item.schedule?.enabled : Boolean(item.latest_run || item.run_count || item.state !== "draft"))));
 
   const timingFields = <div className="campaignTiming">
             <label>Когда отправлять<select aria-label={"Когда отправлять"} disabled={locked} value={timing.mode} onChange={event => { setTiming({ ...timing, mode: event.target.value as Timing["mode"] }); }}>{Object.entries(scheduleNames).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></label>
@@ -194,13 +235,13 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
       <aside className="noderaSettings campaignHistory" aria-label="История рассылок">
         <h3>Рассылки <span>{overview?.items.length ?? 0}</span></h3>
         <input type="search" aria-label="Поиск рассылок" placeholder="Найти рассылку" value={historySearch} onChange={event => setHistorySearch(event.target.value)}/>
-        <div className="campaignHistoryFilters" aria-label="Статус рассылок">{([['all','Все'],['templates','Заготовки'],['scheduled','По расписанию'],['runs','Запуски']] as const).map(([key,label]) => <button key={key} type="button" aria-pressed={historyFilter === key} onClick={() => setHistoryFilter(key)}>{label}</button>)}</div>
+        <div className="campaignHistoryFilters" aria-label="Статус рассылок">{([['all','Все'],['templates','Заготовки'],['scheduled','По расписанию'],['runs','С отправками']] as const).map(([key,label]) => <button key={key} type="button" aria-pressed={historyFilter === key} onClick={() => setHistoryFilter(key)}>{label}</button>)}</div>
         {overview?.items.length === 0 && <p>Пока нет рассылок. Создайте уведомление или задайте пользователям вопрос.</p>}
         {Boolean(overview?.items.length) && history?.length === 0 && <p>По этим условиям рассылок нет.</p>}
-        {history?.map(item => <div className="campaignHistoryEntry" key={item.id}><button type="button" className="campaignHistoryItem" aria-pressed={selection === item.id}
-          disabled={locked || Boolean(editor)} onClick={() => { setSelection(item.id); setDetail(undefined); setOffset(0); }}>
+        {history?.map(item => <div className="campaignHistoryEntry" key={item.id}><button type="button" className="campaignHistoryItem" aria-pressed={selection === item.id || detail?.source_id === item.id}
+          disabled={locked || Boolean(editor)} onClick={() => { setOriginalResult(false); setSelection(item.id); setDetail(undefined); setOffset(0); setHistoryOffset(0); }}>
           <strong>{item.title}</strong><span>{kindNames[item.kind]} · {campaignState(item)}</span>
-          <small>{item.schedule?.enabled && item.schedule.next_at ? `Следующая: ${date(item.schedule.next_at)}` : date(item.created_at)}{item.state !== "draft" && (item.kind === "message" ? ` · ${item.delivery_counts.sent ?? 0}/${item.recipient_count} отправлено` : ` · ${item.respondents}/${item.recipient_count} ответили`)}</small></button>
+          <small>{item.schedule?.enabled && item.schedule.next_at ? `Следующая: ${date(item.schedule.next_at)}` : item.latest_run ? `Последняя: ${date(item.latest_run.created_at)} · ${item.latest_run.delivery_counts.sent ?? 0}/${item.latest_run.recipient_count}` : date(item.created_at)}</small></button>
           {item.state === "draft" && <div className="campaignRowActions"><button type="button" className="primaryButton" aria-label={`Отправить сейчас: ${item.title}`} disabled={locked || Boolean(editor) || !overview?.ready || !recipientCount(item)} onClick={() => void perform(() => sendSaved(item))}>Отправить сейчас</button>
             {!item.schedule?.enabled && <button type="button" className="ghostButton" aria-label={`Запланировать: ${item.title}`} disabled={locked || Boolean(editor) || !overview?.ready || !recipientCount(item)} onClick={() => void perform(() => planSaved(item))}>Запланировать</button>}
             <small>{recipientCount(item)} получателей</small></div>}
@@ -253,34 +294,40 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
               {!detail.schedule?.enabled && <button type="button" className="ghostButton" disabled={locked || !overview?.ready || !recipientCount(detail)} onClick={() => void perform(() => planSaved(detail))}>Запланировать</button>}
               {detail.state === "draft" && !detail.schedule?.enabled && <button type="button" className="ghostButton" disabled={locked} onClick={() => begin(detail)}>Редактировать</button>}
               {detail.schedule?.enabled && <button type="button" className="ghostButton" disabled={locked} onClick={() => void perform(async () => { setDetail(await request<Campaign>(`/assistant/campaigns/${detail.id}/schedule`, { method: "DELETE", body: JSON.stringify({ revision: detail.revision }) })); await load(); notify.success("Расписание приостановлено"); })}>Приостановить расписание</button>}
-              <button type="button" className="ghostButton" disabled={locked} onClick={() => { setDetail(undefined); setSelection(undefined); }}>К списку</button>
-              {detail.state === "active" && <button type="button" className="ghostButton" disabled={locked} onClick={() => setConfirm("close")}>Завершить</button>}
-              {detail.state !== "active" && <button type="button" className="ghostButton" disabled={locked} onClick={() => setConfirm("delete")}>Удалить</button>}</div></div>
+              <button type="button" className="ghostButton" disabled={locked} onClick={() => { setOriginalResult(false); setDetail(undefined); setSelection(undefined); }}>К списку</button>
+              {viewingResult && detail.state === "active" && <button type="button" className="ghostButton" disabled={locked} onClick={() => setConfirm("close")}>Завершить</button>}
+              {detail.state !== "active" && !originalResult && <button type="button" className="ghostButton" disabled={locked} onClick={() => setConfirm("delete")}>Удалить</button>}</div></div>
           {(!overview?.ready || !recipientCount(detail)) && <p className="campaignUnavailable">{unavailable}</p>}
           {detail.state === "draft" && !detail.run_count && !detail.schedule?.enabled && <p className="campaignSavedState">Сохранено, ещё не отправлено. Нажмите «Отправить сейчас» или «Запланировать».</p>}
-          {detail.state === "draft" ? <p>{detail.reusable ? `Заготовка · запусков: ${detail.run_count ?? 0}` : "Черновик"} · Аудитория: {detail.audience.mode === "all" ? "Все пользователи" : detail.audience.mode === "subscribers" ? "Подписчики" : `Выбранные · ${detail.audience.ids.length}`}</p> : <div className="campaignMetrics"><div><strong>{detail.recipient_count}</strong><span>Получателей</span></div><div><strong>{detail.delivery_counts.sent ?? 0}</strong><span>Отправлено</span></div>
+          {!viewingResult ? <p>Отправок: {detail.history_total ?? detail.run_count ?? 0} · Аудитория: {detail.audience.mode === "all" ? "Все пользователи" : detail.audience.mode === "subscribers" ? "Подписчики" : `Выбранные · ${detail.audience.ids.length}`}</p> : <div className="campaignMetrics"><div><strong>{detail.recipient_count}</strong><span>Получателей</span></div><div><strong>{detail.delivery_counts.sent ?? 0}</strong><span>Отправлено</span></div>
             <div><strong>{detail.pending_steps}</strong><span>Сообщений в очереди</span></div><div><strong>{detail.respondents}</strong><span>Ответили</span></div><div><strong>{detail.completed_responses}</strong><span>Завершили опрос</span></div></div>}
           {detail.schedule && <div className="campaignScheduleCard"><strong>{scheduleNames[detail.schedule.mode]}{!detail.schedule.enabled && " · Не активно"}</strong>
             <p>{detail.schedule.mode === "custom" && `${detail.schedule.weekdays?.map(day => weekdayNames[day]).join(", ")} · каждые ${detail.schedule.interval_weeks} нед. · `}{detail.schedule.next_at ? `Следующая отправка: ${scheduleDate(detail.schedule.next_at, detail.schedule.timezone)}` : "Следующая отправка не назначена"} · {detail.schedule.timezone}</p>
             {detail.schedule.until_at && <small>До {scheduleDate(detail.schedule.until_at, detail.schedule.timezone)}</small>}{detail.schedule.last_error && <p role="status">{detail.schedule.last_error}</p>}</div>}
-          {detail.source_id && <button type="button" className="ghostButton" disabled={locked} onClick={() => { setSelection(detail.source_id); setDetail(undefined); setOffset(0); }}>Открыть исходную заготовку</button>}
+          {viewingResult && <button type="button" className="ghostButton" disabled={locked} onClick={() => { setOriginalResult(false); if (detail.source_id) { setSelection(detail.source_id); setDetail(undefined); } setOffset(0); setHistoryOffset(0); }}>К рассылке</button>}
+          {!viewingResult && detail.latest_run && <div className="campaignScheduleCard"><strong>Последняя отправка · {sendDate(detail.latest_run.created_at)}</strong><p>{runLabel(detail.latest_run)} · {runFeedback(detail.latest_run).message}</p></div>}
+          {!viewingResult && Boolean(detail.history_total) && <details className="campaignRunHistory"><summary>История отправок · {detail.history_total}</summary><div className="campaignRunList">
+            {detail.history?.map(run => <div className="campaignRunRow" key={run.id}><span>{sendDate(run.created_at)}</span><span>{runLabel(run)}</span><small>{runFeedback(run).message}</small>
+              <button type="button" className="ghostButton" disabled={locked} onClick={() => { setOriginalResult(run.id === detail.id); if (run.id !== detail.id) { setSelection(run.id); setDetail(undefined); } setOffset(0); setHistoryOffset(0); }}>Результаты</button></div>)}
+            {(detail.history_total ?? 0) > 20 && <div className="campaignActions"><button type="button" className="ghostButton" disabled={locked || historyOffset === 0} onClick={() => setHistoryOffset(Math.max(0, historyOffset - 20))}>Предыдущие отправки</button><small>{historyOffset + 1}–{Math.min(historyOffset + 20, detail.history_total ?? 0)} из {detail.history_total}</small><button type="button" className="ghostButton" disabled={locked || historyOffset + 20 >= (detail.history_total ?? 0)} onClick={() => setHistoryOffset(historyOffset + 20)}>Следующие отправки</button></div>}
+          </div></details>}
           <p className="campaignMessage">{detail.text}</p>
-          {((detail.delivery_counts.failed ?? 0) + (detail.step_counts.failed ?? 0) > 0 || (detail.delivery_counts.unknown ?? 0) + (detail.step_counts.unknown ?? 0) > 0) && <div className="campaignDeliveryNotice"><strong>Есть сообщения без подтверждённой отправки</strong>
+          {viewingResult && ((detail.delivery_counts.failed ?? 0) + (detail.step_counts.failed ?? 0) > 0 || (detail.delivery_counts.unknown ?? 0) + (detail.step_counts.unknown ?? 0) > 0) && <div className="campaignDeliveryNotice"><strong>Есть сообщения без подтверждённой отправки</strong>
             <p>Ошибок: {(detail.delivery_counts.failed ?? 0) + (detail.step_counts.failed ?? 0)}. Результат неизвестен: {(detail.delivery_counts.unknown ?? 0) + (detail.step_counts.unknown ?? 0)}. Неопределённые отправки не повторяются автоматически, чтобы не создавать дубликаты.</p></div>}
-          {detail.unconfirmed_closes > 0 && <p role="status">Закрытие {detail.unconfirmed_closes} голосований ожидается или не подтверждено Telegram.</p>}
-          {detail.questions.map((question, index) => <section className="campaignResult" key={index}><h4>{index + 1}. {question.text}</h4>{detail.state !== "draft" && <p>Ответов: {detail.results[index]?.answered ?? 0}{question.multiple ? " · Можно выбрать несколько вариантов" : ""}</p>}
-            {question.options.map((option, optionIndex) => <div className="campaignVote" key={optionIndex}><span>{option}</span>{detail.state !== "draft" && <><strong>{detail.results[index]?.counts[optionIndex] ?? 0}</strong><progress max={Math.max(1, detail.results[index]?.answered ?? 0)} value={detail.results[index]?.counts[optionIndex] ?? 0} aria-label={option}/></>}</div>)}</section>)}
-          {Boolean(detail.answer_total) && <details className="campaignAnswerDetails"><summary>Ответы пользователей · {detail.answer_total}</summary><div className="campaignAnswers"><p>Ответы видны только владельцу панели.</p>
+          {viewingResult && detail.unconfirmed_closes > 0 && <p role="status">Закрытие {detail.unconfirmed_closes} голосований ожидается или не подтверждено Telegram.</p>}
+          {detail.questions.map((question, index) => <section className="campaignResult" key={index}><h4>{index + 1}. {question.text}</h4>{viewingResult && <p>Ответов: {detail.results[index]?.answered ?? 0}{question.multiple ? " · Можно выбрать несколько вариантов" : ""}</p>}
+            {question.options.map((option, optionIndex) => <div className="campaignVote" key={optionIndex}><span>{option}</span>{viewingResult && <><strong>{detail.results[index]?.counts[optionIndex] ?? 0}</strong><progress max={Math.max(1, detail.results[index]?.answered ?? 0)} value={detail.results[index]?.counts[optionIndex] ?? 0} aria-label={option}/></>}</div>)}</section>)}
+          {viewingResult && Boolean(detail.answer_total) && <details className="campaignAnswerDetails"><summary>Ответы пользователей · {detail.answer_total}</summary><div className="campaignAnswers"><p>Ответы видны только владельцу панели.</p>
             {detail.answers?.map(answer => <div className="campaignAnswer" key={`${answer.telegram_id}:${answer.step}`}><strong>{names.get(answer.telegram_id) || answer.telegram_id}</strong><small>{date(answer.at)} · Вопрос {answer.step + 1}</small>
               <p>{Array.isArray(answer.answer) ? answer.answer.map(option => detail.questions[answer.step]?.options[option]).join(", ") : answer.answer}</p></div>)}
             <div className="campaignActions"><button type="button" className="ghostButton" disabled={locked || offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Назад</button>
               <span>{offset + 1}–{Math.min(offset + 50, detail.answer_total)} из {detail.answer_total}</span><button type="button" className="ghostButton" disabled={locked || offset + 50 >= detail.answer_total} onClick={() => setOffset(offset + 50)}>Далее</button></div></div></details>}
-          {detail.deliveries && detail.deliveries.length > 0 && <details><summary>Неотправленные сообщения и исключённые получатели</summary><div className="campaignFailures">{detail.deliveries.map(item => <p key={`${item.recipient}:${item.step}`}>{names.get(item.recipient) || item.recipient} · {item.step < 0 ? "Вступление" : `Вопрос ${item.step + 1}`} · {deliveryNames[item.state] || item.state}</p>)}</div></details>}
+          {viewingResult && detail.deliveries && detail.deliveries.length > 0 && <details><summary>Неотправленные сообщения и исключённые получатели</summary><div className="campaignFailures">{detail.deliveries.map(item => <p key={`${item.recipient}:${item.step}`}>{names.get(item.recipient) || item.recipient} · {item.step < 0 ? "Вступление" : `Вопрос ${item.step + 1}`} · {deliveryNames[item.state] || item.state}</p>)}</div></details>}
         </article> : <div className="campaignEmpty"><ChatIcon name="telegram"/><h3>Расскажите о важном или спросите мнение</h3><p>Выберите рассылку слева или создайте новую. Перед отправкой вы увидите текст и точное число получателей.</p></div>}
       </div>
     </div>
     {delivery && <SettingsDialog title="Запланировать рассылку" wide blocked={locked || !overview?.ready || !recipientCount(delivery)} dismissible={!busy} close={() => { setDelivery(undefined); setError(""); }} submitLabel="Далее: проверить расписание"
-      submit={() => void perform(async () => { const schedule = selectedSchedule(); await openPreview(await savedDefinition(delivery, true), schedule); })}>
+      submit={() => void perform(async () => { const schedule = selectedSchedule(); await openPreview(await savedDefinition(delivery), schedule); })}>
       <h3>{delivery.title}</h3><p>{recipientCount(delivery)} получателей · {kindNames[delivery.kind]}</p>
       {timingFields}
     </SettingsDialog>}
@@ -293,9 +340,9 @@ export function TelegramCampaigns({ request, active, blocked, onDirtyChange, onU
         {preview.schedule ? <div className="campaignScheduleCard"><strong>{scheduleNames[preview.schedule.mode]}</strong><p>Начало: {scheduleDate(preview.schedule.first_at, preview.schedule.timezone)} · {preview.schedule.timezone}</p>
           {preview.schedule.mode === "custom" && <p>{preview.schedule.weekdays?.map(day => weekdayNames[day]).join(", ")} · каждые {preview.schedule.interval_weeks} нед.</p>}{preview.schedule.until_at && <p>До {scheduleDate(preview.schedule.until_at, preview.schedule.timezone)}</p>}<p>Сохранение разрешит автоматические отправки по этому расписанию. Получатели определяются заново при каждом запуске по выбранной аудитории. После простоя будет выполнен один пропущенный запуск.</p></div> : <p>Нажатие кнопки запустит отправку реальным пользователям Telegram.{preview.campaign.reusable && " Заготовка останется доступна для следующих отправок."}</p>}</div>
     </SettingsDialog>}
-    {confirm && detail && <SettingsDialog title={confirm === "close" ? "Завершить рассылку?" : detail.reusable ? "Удалить заготовку?" : "Удалить рассылку и ответы?"} blocked={locked} dismissible={!busy} close={() => setConfirm(undefined)} submitLabel={confirm === "close" ? "Завершить" : "Удалить"}
-      submit={() => void perform(async () => { const action = confirm; await request(`/assistant/campaigns/${detail.id}${action === "close" ? "/close" : ""}`, { method: action === "close" ? "POST" : "DELETE" }); setConfirm(undefined); if (action === "delete") { setDetail(undefined); setSelection(undefined); } else setDetail(await request<Campaign>(`/assistant/campaigns/${detail.id}`)); await load(); })}>
-      <p>{confirm === "close" ? "Новые сообщения больше не будут отправляться. Отправленные голосования будут закрыты, сбор ответов прекратится. Сообщение, уже находящееся в отправке, может прийти." : detail.reusable ? "Заготовка и её расписание будут удалены. Уже запущенные отправки останутся в истории и продолжат выполняться. Для остановки откройте нужный запуск." : "Черновик, история отправки и собранные ответы будут удалены из панели. Сообщения в Telegram останутся."}</p>
+    {confirm && detail && <SettingsDialog title={confirm === "close" ? "Завершить рассылку?" : detail.source_id ? "Удалить эту отправку и ответы?" : "Удалить рассылку и её историю?"} blocked={locked} dismissible={!busy} close={() => setConfirm(undefined)} submitLabel={confirm === "close" ? "Завершить" : "Удалить"}
+      submit={() => void perform(async () => { const action = confirm; await request(`/assistant/campaigns/${detail.id}${action === "close" ? "/close" : ""}`, { method: action === "close" ? "POST" : "DELETE" }); setConfirm(undefined); if (action === "delete") { const root = detail.source_id ?? detail.id; if (!detail.source_id) watched.current.delete(root); notify.operation(root, detail.title, "info", detail.source_id ? "Запись об отправке удалена" : "Рассылка и её история удалены"); setDetail(undefined); setSelection(undefined); } else setDetail(await request<Campaign>(`/assistant/campaigns/${detail.id}`)); await load(); })}>
+      <p>{confirm === "close" ? "Новые сообщения больше не будут отправляться. Отправленные голосования будут закрыты, сбор ответов прекратится. Сообщение, уже находящееся в отправке, может прийти." : detail.source_id ? "Будут удалены результаты и ответы только этой отправки. Рассылка и остальные отправки сохранятся. Сообщения в Telegram останутся." : "Рассылка, расписание, вся история её отправок и ответы будут удалены из панели. Активные отправки нужно сначала завершить в истории. Сообщения в Telegram останутся."}</p>
     </SettingsDialog>}
   </section>;
 }

@@ -782,8 +782,8 @@ def campaign_save(payload: assistant_campaigns.Draft, _: None = Depends(require_
 
 
 @app.get('/api/assistant/campaigns/{identity}')
-def campaign_detail(identity: str, offset: int = Query(default=0, ge=0, le=100000), _: None = Depends(require_token)) -> dict:
-    return assistant_campaigns.detail(sys.modules[__name__], identity, offset)
+def campaign_detail(identity: str, offset: int = Query(default=0, ge=0, le=100000), history_offset: int = Query(default=0, ge=0, le=100000), _: None = Depends(require_token)) -> dict:
+    return assistant_campaigns.detail(sys.modules[__name__], identity, offset, history_offset)
 
 
 @app.post('/api/assistant/campaigns/{identity}/preview')

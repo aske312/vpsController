@@ -367,7 +367,7 @@ class CampaignTests(unittest.TestCase):
         launch=campaigns.Launch(revision=1,confirmation=preview['confirmation'])
         self.schedule(saved,launch)
         self.now+=61
-        with patch.object(campaigns,'MAX_CAMPAIGNS',1):self.drain(1)
+        with patch.object(campaigns,'MAX_RUNS',0):self.drain(1)
         result=campaigns.detail(self.env,saved['id'])
         self.assertFalse(result['schedule']['enabled'])
         self.assertIn('лимит',result['schedule']['last_error'])
@@ -383,6 +383,85 @@ class CampaignTests(unittest.TestCase):
         self.profiles['22']['notices_disabled']=False
         self.now+=601
         with self.assertRaises(HTTPException):self.schedule(saved,launch)
+
+
+    def test_repeated_sends_stay_under_one_campaign_and_latest_results_are_consistent(self):
+        saved,launch=self.reusable()
+        first=campaigns.launch(self.env,saved['id'],launch)
+        preview=campaigns.preview(self.env,saved['id'],campaigns.Revision(revision=1))
+        second=campaigns.launch(self.env,saved['id'],campaigns.Launch(revision=1,confirmation=preview['confirmation']))
+        rows=campaigns.overview(self.env)['items']
+        self.assertEqual([row['id'] for row in rows],[saved['id']])
+        self.assertEqual(rows[0]['latest_run']['id'],second['id'])
+        detail=campaigns.detail(self.env,saved['id'])
+        self.assertEqual(detail['history_total'],2)
+        self.assertEqual([row['id'] for row in detail['history']],[second['id'],first['id']])
+        self.drain(5)
+        detail=campaigns.detail(self.env,saved['id'])
+        self.assertEqual(detail['latest_run']['delivery_counts'],{'sent':1})
+        self.assertEqual(detail['history'][0]['delivery_counts'],detail['latest_run']['delivery_counts'])
+
+    def test_one_time_campaign_can_repeat_without_creating_another_top_level_entry(self):
+        original,first_preview=self.launch()
+        retry=campaigns.launch(self.env,original['id'],campaigns.Launch(revision=1,confirmation=first_preview['confirmation']))
+        self.assertEqual(retry['id'],original['id'])
+        self.drain(2)
+        preview=campaigns.preview(self.env,original['id'],campaigns.Revision(revision=1))
+        payload=campaigns.Launch(revision=1,confirmation=preview['confirmation'])
+        second=campaigns.launch(self.env,original['id'],payload)
+        self.assertEqual(second['source_id'],original['id'])
+        self.assertEqual(campaigns.launch(self.env,original['id'],payload)['id'],second['id'])
+        self.assertEqual(len(campaigns.overview(self.env)['items']),1)
+        detail=campaigns.detail(self.env,original['id'])
+        self.assertEqual(detail['history_total'],2)
+        self.assertEqual({row['id'] for row in detail['history']},{original['id'],second['id']})
+        with self.assertRaises(HTTPException):campaigns.preview(self.env,second['id'],campaigns.Revision(revision=1))
+
+    def test_old_one_time_send_receipt_is_not_mistaken_for_a_new_repeat_after_upgrade(self):
+        original,preview=self.launch()
+        with campaigns.database(self.env) as db:
+            db.execute('UPDATE campaigns SET preview_expires=? WHERE id=?',(self.now+600,original['id']))
+        payload=campaigns.Launch(revision=1,confirmation=preview['confirmation'])
+        self.assertEqual(campaigns.launch(self.env,original['id'],payload)['id'],original['id'])
+        self.assertEqual(campaigns.detail(self.env,original['id'])['history_total'],1)
+        with self.assertRaises(HTTPException):self.schedule(original,payload)
+
+    def test_history_is_paged_and_does_not_consume_campaign_slots(self):
+        saved,launch=self.reusable()
+        with patch.object(campaigns,'MAX_CAMPAIGNS',1):
+            for index in range(23):
+                self.now+=1
+                preview=campaigns.preview(self.env,saved['id'],campaigns.Revision(revision=1))
+                campaigns.launch(self.env,saved['id'],campaigns.Launch(revision=1,confirmation=preview['confirmation']))
+            with self.assertRaises(HTTPException):campaigns.save(self.env,self.draft())
+        first=campaigns.detail(self.env,saved['id'])
+        last=campaigns.detail(self.env,saved['id'],history_offset=20)
+        self.assertEqual(first['history_total'],23)
+        self.assertEqual(len(first['history']),20)
+        self.assertEqual(len(last['history']),3)
+        self.assertFalse({row['id'] for row in first['history']} & {row['id'] for row in last['history']})
+        self.assertEqual(len(campaigns.overview(self.env)['items']),1)
+
+    def test_completed_one_time_campaign_can_be_scheduled_in_place(self):
+        original,_=self.launch()
+        self.drain(2)
+        preview=campaigns.preview(self.env,original['id'],campaigns.Revision(revision=1))
+        self.schedule(original,campaigns.Launch(revision=1,confirmation=preview['confirmation']),mode='once')
+        self.now+=61;self.drain(2)
+        self.assertEqual(len(campaigns.overview(self.env)['items']),1)
+        self.assertEqual(campaigns.detail(self.env,original['id'])['history_total'],2)
+
+    def test_deleting_a_campaign_requires_finishing_runs_and_removes_its_whole_history(self):
+        saved,launch=self.reusable()
+        run=campaigns.launch(self.env,saved['id'],launch)
+        with self.assertRaises(HTTPException):campaigns.remove(self.env,saved['id'])
+        with self.assertRaises(HTTPException):campaigns.close(self.env,saved['id'])
+        self.assertEqual(len(campaigns.overview(self.env)['items']),1)
+        campaigns.close(self.env,run['id'])
+        campaigns.remove(self.env,saved['id'])
+        self.assertEqual(campaigns.overview(self.env)['items'],[])
+        with self.assertRaises(HTTPException):campaigns.detail(self.env,run['id'])
+        self.assertEqual(self.calls,[])
 
 
 class CampaignCalendarTests(unittest.TestCase):
