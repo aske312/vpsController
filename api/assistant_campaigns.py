@@ -361,6 +361,9 @@ def remove(api, identity):
         if row['state']=='active':raise HTTPException(409,'Сначала завершите рассылку')
         if db.execute("SELECT 1 FROM deliveries WHERE campaign=? AND (state='sending' OR close_state IN ('pending','sending'))",(identity,)).fetchone():
             raise HTTPException(409,'Дождитесь завершения отправки и закрытия голосований')
+        # Removing history must not make its last confirmed send reusable by an old retry.
+        db.execute('''UPDATE campaigns SET confirmation=NULL WHERE EXISTS (
+            SELECT 1 FROM campaign_runs r WHERE r.source=campaigns.id AND r.run=? AND r.token=campaigns.confirmation)''',(identity,))
         db.execute('DELETE FROM early_answers WHERE campaign=?',(identity,))
         db.execute('DELETE FROM campaigns WHERE id=?',(identity,))
         return {'deleted':True}

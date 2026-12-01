@@ -306,6 +306,20 @@ class CampaignTests(unittest.TestCase):
         self.drain(2)
         self.assertEqual(len(self.calls),1)
 
+    def test_removing_run_history_cannot_turn_a_lost_response_retry_into_another_send(self):
+        saved,launch=self.reusable()
+        run=campaigns.launch(self.env,saved['id'],launch)
+        self.drain(2)
+        campaigns.remove(self.env,run['id'])
+        with self.assertRaises(HTTPException):campaigns.launch(self.env,saved['id'],launch)
+        self.drain(2)
+        self.assertEqual(len(self.calls),1)
+        preview=campaigns.preview(self.env,saved['id'],campaigns.Revision(revision=1))
+        new=campaigns.launch(self.env,saved['id'],campaigns.Launch(revision=1,confirmation=preview['confirmation']))
+        self.assertNotEqual(run['id'],new['id'])
+        self.drain(2)
+        self.assertEqual(len(self.calls),2)
+
     def test_daily_schedule_skips_missed_slots_and_refreshes_the_audience(self):
         saved,launch=self.reusable(audience={'mode':'subscribers'})
         self.schedule(saved,launch)
