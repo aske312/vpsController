@@ -12,7 +12,24 @@ import assistant_campaigns as campaigns
 import assistant_campaign_schedule as schedules
 import assistant_support as support
 
-TOOLS={'nodera_campaigns','nodera_support'}
+TOOLS={'nodera_campaigns','nodera_support','nodera_support_file'}
+
+
+class FileRequest(BaseModel):
+    model_config={'extra':'forbid'}
+    identity: str=Field(pattern=r'^[0-9a-f]{32}$')
+    message: str=Field(pattern=r'^[0-9a-f]{32}$')
+    index: int=Field(strict=True,ge=0,le=3)
+
+
+def attachment(api,actor,arguments):
+    request=FileRequest.model_validate(arguments.get('body',{}))
+    settings=control.read(api)
+    if not settings.get('mcp',{}).get('vps-controller-mcp'):raise HTTPException(403,'Контур MCP управления Nodera выключен')
+    roles.require(settings,actor,'support_read')
+    roles.require(settings,actor,'support_files_read')
+    import assistant_support_delivery
+    return assistant_support_delivery.download(api,request.identity,request.message,request.index)
 
 
 class Request(BaseModel):
@@ -40,6 +57,7 @@ def authorize(settings,actor,tool,request):
 
 
 def call(api,actor,tool,arguments):
+    if tool=='nodera_support_file':return attachment(api,actor,arguments)
     request=Request.model_validate(arguments.get('body',{}));settings=control.read(api)
     import assistant_commands as commands
     if request.action=='operation':
@@ -60,6 +78,7 @@ def call(api,actor,tool,arguments):
         else:
             value=support.overview(api,request.status,request.search,request.offset)
             value['items']=[{**{key:row.get(key) for key in ('id','actor','name','status','revision','updated','message_count','attachment_count')},'text':row['text'][:400]} for row in value['items']]
+            value['next_offset']=request.offset+50 if value['total']>request.offset+50 else None
         return {**value,'untrusted_source':True}
     if request.action!='create' and not request.identity:raise HTTPException(422,'Укажите identity из списка')
     if request.action=='read':

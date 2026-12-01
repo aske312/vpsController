@@ -6,7 +6,7 @@ export type Role = keyof typeof roleNames;
 export const permissionNames = {
   chat: "Общение с ИИ", model_select: "Выбор модели ИИ", web: "Поиск в интернете", memory: "Личная память и персонализация", telegram_read: "Доступ к MCP Telegram",
   campaign_receive: "Получение рассылок", campaign_respond: "Участие в опросах и анкетах", support_create: "Создание заявок в поддержку", support_reply: "Переписка по своим заявкам", support_attachments: "Скриншоты и документы в заявках",
-  campaign_read: "Просмотр рассылок и результатов", campaign_manage: "Создание рассылок", campaign_send: "Отправка и расписание рассылок", support_read: "Просмотр всех заявок", support_manage: "Изменение статуса заявок", support_respond: "Ответы оператора заявителям",
+  campaign_read: "Просмотр рассылок и результатов", campaign_manage: "Создание рассылок", campaign_send: "Отправка и расписание рассылок", support_read: "Просмотр всех заявок", support_manage: "Изменение статуса заявок", support_respond: "Ответы оператора заявителям", support_files_read: "Анализ вложений заявок через ИИ",
   server_read: "Просмотр сервера и служб", server_manage: "Управление службами", diagnostics: "Диагностика приложения", logs_read: "Чтение логов", network_read: "Просмотр сети", security_read: "Просмотр безопасности", terminal_read: "Терминал: только чтение",
   subscription_read: "Получение своей подписки", subscription_manage: "Редактирование своей подписки", subscription_name: "Название своей подписки", subscription_connections: "Подключения своей подписки", subscription_devices: "Устройства своей подписки", subscription_routing: "Маршрутизация своей подписки",
   subscription_quota: "Изменение квоты трафика", subscription_speed: "Изменение скорости", subscription_expiry: "Изменение срока действия", subscriptions_admin: "Доступ ко всем подпискам", subscriptions_create: "Создание подписок", subscriptions_delete: "Удаление подписок", modules_manage: "Управление модулями Mihomo", routing_manage: "Глобальная маршрутизация Mihomo", dns_manage: "Глобальные настройки DNS", recovery: "Восстановление Mihomo", roles_manage: "Управление ролями и правами",
@@ -15,7 +15,7 @@ export type Permission = keyof typeof permissionNames;
 export type Product = "assistant" | "mihomo";
 export const productNames: Record<Product, string> = { assistant: "AI-ассистент", mihomo: "Подписка Mihomo" };
 export const communityPermissions: Permission[] = ["campaign_receive", "campaign_respond", "support_create", "support_reply", "support_attachments"];
-export const communityManagePermissions: Permission[] = ["campaign_read", "campaign_manage", "campaign_send", "support_read", "support_manage", "support_respond"];
+export const communityManagePermissions: Permission[] = ["campaign_read", "campaign_manage", "campaign_send", "support_read", "support_manage", "support_respond", "support_files_read"];
 export const userPermissions: Permission[] = ["chat", "model_select", "web", "memory", "telegram_read", "subscription_read", "subscription_manage", "subscription_name", "subscription_connections", "subscription_devices", "subscription_routing", ...communityPermissions];
 export const fixedRoles: Role[] = ["owner", "guest"];
 export const roleDefaults: Record<Role, Permission[]> = {
@@ -81,7 +81,7 @@ export type ProviderUsage = { requests: number; prompt_tokens: number; completio
 export type Settings = {
   web_extract_enabled?: boolean; web_max_sources?: number; web_read_chars?: number;
   telegram_tool_catalog?: {name: string; title: string; profile: "read" | "actions"}[];
-  role_policy_version?: 2 | 3 | 4; role_permissions?: Partial<Record<Role, Permission[]>>;
+  role_policy_version?: 2 | 3 | 4 | 5; role_permissions?: Partial<Record<Role, Permission[]>>;
   revision: string; modules: Record<AppModuleId, boolean>; mcp: Record<McpId, boolean>; provider_url: string; model: string;
   model_mode?: "single" | "catalog";
   providers?: Provider[]; active_provider?: string | null;
@@ -125,7 +125,7 @@ export function makeDraft(settings: Settings): Draft {
 }
 export function settingsPayload(draft: Draft) {
   return {
-    role_policy_version: 4, role_permissions: draft.role_permissions, expected_revision: draft.expected_revision, modules: draft.modules, mcp: draft.mcp, mcp_installed: draft.mcp_installed ?? Object.keys(draft.mcp),
+    role_policy_version: 5, role_permissions: draft.role_permissions, expected_revision: draft.expected_revision, modules: draft.modules, mcp: draft.mcp, mcp_installed: draft.mcp_installed ?? Object.keys(draft.mcp),
     assistant_style: draft.assistant_style, assistant_character: draft.assistant_character, assistant_instructions: draft.assistant_instructions, personalization_enabled: draft.personalization_enabled ?? true, web_extract_enabled: draft.web_extract_enabled ?? true, web_max_sources: draft.web_max_sources ?? 5, web_read_chars: draft.web_read_chars ?? 20000, web_domains: draft.web_domains ?? [], web_enabled: draft.web_enabled ?? true, memory_enabled: draft.memory_enabled, memory_days: draft.memory_days,
     provider_url: draft.provider_url, model: draft.model, model_mode: draft.model_mode ?? "single", api_key: draft.api_key,
     providers: draft.providers?.map(({ id, name, provider_url, model, model_mode, api_key }) => ({ id, name, provider_url, model, model_mode, api_key })),

@@ -108,7 +108,7 @@ class AssistantRoleTests(unittest.TestCase):
     def test_policy_upgrade_preserves_custom_scopes_and_locks_guest_and_admin(self):
         value = {'role_permissions': {'owner': list(roles.EXPANSIONS), 'administrator': ['chat'], 'guest': ['chat', 'web'], 'moderator': ['diagnostics'], 'user': ['chat', 'server_manage']}, 'accounts': [{'telegram_id': 11, 'role': 'guest', 'permission_overrides': {'chat': True}, 'bot_chat_access': True}]}
         roles.migrate_settings(value)
-        self.assertEqual(value['role_policy_version'], 4)
+        self.assertEqual(value['role_policy_version'], 5)
         self.assertEqual(value['role_permissions']['guest'], [])
         self.assertEqual(set(value['role_permissions']['administrator']), set(roles.PERMISSIONS) - {'roles_manage'})
         self.assertIn('logs_read', value['role_permissions']['moderator'])

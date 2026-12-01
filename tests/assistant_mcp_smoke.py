@@ -1,5 +1,6 @@
 """Exercise real SDK stdio handshakes and tool calls against an isolated API."""
 import asyncio
+import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import hashlib
@@ -36,6 +37,11 @@ class Endpoint(BaseHTTPRequestHandler):
             value = {'items': [{'id': 'own', 'revision': 'a' * 64}]}
         if body['name'] == 'mihomo_api' and '/source?' in body.get('path', ''):
             value = {'profile': {'id': 'own', 'revision': 'a' * 64}, 'items': [], 'total': 0, 'next_offset': None}
+        if body['name'] == 'nodera_support_file':
+            data=b'\x89PNG\r\n\x1a\nfixture' if body['body']['index'] else b'error 409 in fixture log'
+            value={'name':'shot.png' if body['body']['index'] else 'fixture.log',
+                   'mime':'image/png' if body['body']['index'] else 'application/octet-stream',
+                   'size':len(data),'data':base64.b64encode(data).decode()}
         encoded = json.dumps(value).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
@@ -68,7 +74,7 @@ async def main():
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     names = {tool.name for tool in (await session.list_tools()).tools}
-                    assert names == {'vps_overview', 'vps_services', 'vps_components', 'vps_metrics', 'vps_panel', 'vps_service_action', 'vps_operation', 'vps_api', 'vps_logs', 'vps_network', 'vps_security', 'vps_diagnostics', 'vps_access', 'vps_observability', 'vps_changes', 'vps_incident', 'vps_probe', 'application_diagnostics', 'operation_timeline', 'integration_probe', 'diagnostic_baseline', 'diagnostic_alerts', 'diagnostic_alert_rules', 'component_check', 'vps_terminal', 'operation_inventory', 'developer_inspect', 'relay_read', 'relay_prepare', 'ai_dialog_trace', 'nodera_campaigns', 'nodera_support'}, names
+                    assert names == {'vps_overview', 'vps_services', 'vps_components', 'vps_metrics', 'vps_panel', 'vps_service_action', 'vps_operation', 'vps_api', 'vps_logs', 'vps_network', 'vps_security', 'vps_diagnostics', 'vps_access', 'vps_observability', 'vps_changes', 'vps_incident', 'vps_probe', 'application_diagnostics', 'operation_timeline', 'integration_probe', 'diagnostic_baseline', 'diagnostic_alerts', 'diagnostic_alert_rules', 'component_check', 'vps_terminal', 'operation_inventory', 'developer_inspect', 'relay_read', 'relay_prepare', 'ai_dialog_trace', 'nodera_campaigns', 'nodera_support', 'nodera_support_file'}, names
                     vps_names = names
                     assert (await session.call_tool('mihomo_api', {'method': 'GET', 'path': '/profiles'})).isError
                     result = await session.call_tool('vps_overview', {})
@@ -87,9 +93,16 @@ async def main():
                     assert (await session.call_tool('relay_prepare', {'action': 'delete_host', 'host_id': 'c' * 32, 'expected_revision': 'd' * 32})).isError
                     rejected = await session.call_tool('shell', {'cmd': 'whoami'})
                     assert rejected.isError
+                    for index in (0,1):
+                        result=await session.call_tool('nodera_support_file',{'identity':'a'*32,'message':'b'*32,'index':index,'limit':5})
+                        assert not result.isError,result
+                        text=json.loads(next(part.text for part in result.content if part.type=='text'))
+                        assert text['untrusted_source'] and 'data' not in text
+                        if index:assert any(part.type=='image' for part in result.content)
+                        else:assert text['text']=='error' and text['next_offset']==5
             assert Endpoint.seen[:2] == [{'name': 'vps_overview'}, {'name': 'vps_observability', 'method': 'GET', 'path': '/events', 'body': {'minutes': 15, 'errors': True}}]
-            assert [item['name'] for item in Endpoint.seen[2:]] == ['vps_changes', 'vps_incident', 'application_diagnostics', 'operation_timeline', 'diagnostic_baseline', 'diagnostic_alerts', 'diagnostic_alert_rules', 'component_check', 'vps_terminal', 'relay_read', 'relay_prepare', 'integration_probe', 'vps_probe', 'ai_dialog_trace', 'nodera_campaigns', 'nodera_support']
-            assert Endpoint.seen[-4]['body']['service'] == 'api'
+            assert [item['name'] for item in Endpoint.seen[2:-2]] == ['vps_changes', 'vps_incident', 'application_diagnostics', 'operation_timeline', 'diagnostic_baseline', 'diagnostic_alerts', 'diagnostic_alert_rules', 'component_check', 'vps_terminal', 'relay_read', 'relay_prepare', 'integration_probe', 'vps_probe', 'ai_dialog_trace', 'nodera_campaigns', 'nodera_support']
+            assert Endpoint.seen[-6]['body']['service'] == 'api'
             print('stdio SDK handshake, scoped HTTP tool call and unknown-tool rejection: passed')
             settings['mcp']['vps-controller-mcp'] = False
             config.write_text(json.dumps(settings))

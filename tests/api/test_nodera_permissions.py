@@ -39,7 +39,7 @@ class PermissionPolicyTests(unittest.TestCase):
         value={'role_policy_version':3,'role_permissions':{'owner':[p for p in roles.DEFAULTS['owner'] if p not in roles.NEW_PERMISSIONS],
                'administrator':['chat'],'user':['chat'],'moderator':[p for p in roles.DEFAULTS['moderator'] if p not in roles.NEW_PERMISSIONS],'guest':[]},'accounts':[]}
         roles.migrate_settings(value)
-        self.assertEqual(value['role_policy_version'],4)
+        self.assertEqual(value['role_policy_version'],5)
         self.assertEqual(set(value['role_permissions']['owner']),set(roles.PERMISSIONS))
         self.assertEqual(value['role_permissions']['administrator'],['chat'])
         self.assertEqual(value['role_permissions']['user'],['chat'])

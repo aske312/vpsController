@@ -3,14 +3,15 @@ from fastapi import HTTPException
 
 ROLES = ('owner', 'administrator', 'moderator', 'user', 'guest')
 COMMUNITY = {'campaign_receive', 'campaign_respond', 'support_create', 'support_reply', 'support_attachments'}
-COMMUNITY_MANAGE = {'campaign_read','campaign_manage','campaign_send','support_read','support_manage','support_respond'}
+SKILL_PERMISSIONS = {'support_files_read'}
+COMMUNITY_MANAGE = {'campaign_read','campaign_manage','campaign_send','support_read','support_manage','support_respond', *SKILL_PERMISSIONS}
 NEW_PERMISSIONS = COMMUNITY | COMMUNITY_MANAGE
 PERMISSIONS = ('chat', 'model_select', 'web', 'memory', 'telegram_read', 'server_read', 'server_manage', 'diagnostics', 'logs_read', 'network_read', 'security_read', 'terminal_read',
                'subscription_read', 'subscription_manage', 'subscription_name', 'subscription_connections', 'subscription_devices', 'subscription_routing',
                'subscription_quota', 'subscription_speed', 'subscription_expiry', 'subscriptions_admin', 'subscriptions_create', 'subscriptions_delete',
                'modules_manage', 'routing_manage', 'dns_manage', 'recovery', 'roles_manage',
                'campaign_receive', 'campaign_respond', 'support_create', 'support_reply', 'support_attachments',
-               'campaign_read','campaign_manage','campaign_send','support_read','support_manage','support_respond')
+               'campaign_read','campaign_manage','campaign_send','support_read','support_manage','support_respond','support_files_read')
 OWN_EDIT = ('subscription_name', 'subscription_connections', 'subscription_devices', 'subscription_routing')
 USER_ALLOWED = {'chat', 'model_select', 'web', 'memory', 'telegram_read', 'subscription_read', 'subscription_manage', *OWN_EDIT, *COMMUNITY}
 FIXED = {'owner', 'guest'}
@@ -41,7 +42,15 @@ def migrate_settings(settings):
                 if (isinstance(grants,list) and all(isinstance(key,str) for key in grants)
                         and len(grants)==len(set(grants)) and set(grants)==set(DEFAULTS[name])-NEW_PERMISSIONS):
                     policies[name]=list(DEFAULTS[name])
-    settings['role_policy_version']=4
+    if version<5:
+        policies=settings.get('role_permissions',{})
+        if isinstance(policies,dict):
+            for name in ('owner','administrator'):
+                grants=policies.get(name)
+                if (isinstance(grants,list) and all(isinstance(key,str) for key in grants)
+                        and len(grants)==len(set(grants)) and set(grants)==set(DEFAULTS[name])-SKILL_PERMISSIONS):
+                    policies[name]=list(DEFAULTS[name])
+    settings['role_policy_version']=5
 
 
 def _migrate_legacy_settings(settings):
