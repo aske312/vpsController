@@ -31,5 +31,18 @@
 .supportText { padding:8px 0; border-block:1px solid var(--line); }
 .supportStatusActions { border:0; padding:0; gap:6px; }
 .supportFilters button { min-height:27px; border-radius:5px; font-size:10px; }
+.supportThreadHeading,.supportMessage header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.supportThreadHeading { border-top:1px solid var(--line); padding-top:8px; font-size:12px; }
+.supportConversation { display:flex; flex-direction:column; gap:7px; max-height:430px; overflow:auto; min-width:0; }
+.supportMessage { display:grid; gap:6px; padding:9px 10px; border:1px solid var(--line); border-radius:7px; background:var(--panel-inset); min-width:0; }
+.supportMessage.is-operator { margin-left:24px; border-left:2px solid var(--cyan); }
+.supportMessage header strong { font-size:11px; }.supportMessage p { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55; font-size:12px; }
+.supportAttachment.ghostButton { justify-content:flex-start; flex-wrap:wrap; width:fit-content; max-width:100%; overflow-wrap:anywhere; text-align:left; font-size:11px; padding:6px 8px; }
+.supportDelivery.is-failed,.supportDelivery.is-unknown { color:var(--amber,var(--muted)); }
+.supportComposer { display:grid; gap:7px; border-block:1px solid var(--line); padding-block:8px; }
+.supportComposer label { display:grid; gap:5px; font-size:12px; }.supportComposer textarea { resize:vertical; min-height:72px; max-height:240px; }
+.supportComposer .campaignActions { align-items:center; }.supportComposer .campaignActions small { flex:1 1 180px; }
+.supportScreenshot { display:block; max-width:100%; max-height:70vh; object-fit:contain; margin:auto; }
+@container (max-width:440px) { .supportThreadHeading,.supportMessage header { flex-wrap:wrap; }.supportMessage.is-operator { margin-left:10px; } }
 @container (max-width:800px) { .supportColumns.isBrowsing .supportItem { grid-template-columns:minmax(140px,.8fr) minmax(0,1.2fr); }.supportColumns.isBrowsing .supportItemMeta { grid-column:1/-1; justify-content:start; } }
 @container (max-width:620px) { .supportColumns.hasSelection .supportInbox { display:none; }.supportColumns.isBrowsing .supportItem { grid-template-columns:minmax(0,1fr); gap:4px; }.supportColumns.isBrowsing .supportItemHeading { display:flex; justify-content:space-between; } }

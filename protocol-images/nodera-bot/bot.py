@@ -113,13 +113,13 @@ class ContactBlocked(PermissionError):
     pass
 
 
-def message_file(message):
+def message_file(message, max_bytes=MAX_FILE_BYTES):
     if message.get('photo'):
         photos = message['photo']
-        candidates = [photo for photo in photos if type(photo.get('file_size')) is int and 0 < photo['file_size'] <= MAX_FILE_BYTES]
+        candidates = [photo for photo in photos if type(photo.get('file_size')) is int and 0 < photo['file_size'] <= max_bytes]
         # Missing size is checked against getFile and the bounded download.
         candidates = candidates or [photo for photo in photos if photo.get('file_size') is None]
-        if not candidates: raise AttachmentError('Фото слишком большое. Лимит — 2 МБ на файл.')
+        if not candidates: raise AttachmentError(f'Фото слишком большое. Лимит — {max_bytes//1024//1024} МБ на файл.')
         photo = max(candidates, key=lambda item: item.get('width', 0) * item.get('height', 0))
         return {'file_id': photo.get('file_id'), 'file_size': photo.get('file_size'), 'name': 'photo.jpg', 'mime': 'image/jpeg'}
     document = message.get('document') or {}
@@ -168,6 +168,61 @@ async def download_attachment(settings, message):
         except UnicodeError:
             raise AttachmentError('Текстовый файл должен быть в кодировке UTF-8 и не содержать двоичных данных.') from None
     return {'name': file['name'], 'mime': mime, 'data': base64.b64encode(data).decode('ascii')}
+
+
+def support_ticket_reply(settings, message):
+    parent=(message or {}).get('reply_to_message') or {}
+    return (str(parent.get('from',{}).get('id'))==str(settings.get('bot_token','').split(':',1)[0])
+            and bool(re.match(r'^Заявка №[0-9a-f]{8}\n',parent.get('text',''))))
+
+
+async def support_reply(settings, sender, prompt, messages=None, context=None, in_dialog=None):
+    limit=10*1024*1024
+    files=[]
+    try:
+        if len(messages or [])>4:raise AttachmentError('Пришлите до 4 файлов за сообщение, до 10 МБ каждый.')
+        for message in messages or []:
+            if message.get('photo'):file=message_file(message,limit)
+            else:
+                document=message.get('document',{})
+                name=document.get('file_name') or 'document'
+                if not isinstance(name,str) or len(name)>180 or re.search(r'[\x00-\x1f/\\]',name):
+                    raise AttachmentError('Переименуйте файл: недопустимое имя.')
+                file={'file_id':document.get('file_id'),'file_size':document.get('file_size'),'name':name,
+                      'mime':FILE_TYPES.get(name.rsplit('.',1)[-1].lower(),'application/octet-stream')}
+            if not isinstance(file['file_id'],str) or not re.fullmatch(r'[A-Za-z0-9_=-]{1,512}',file['file_id']):
+                raise AttachmentError('Telegram не передал файл. Отправьте его снова.')
+            declared=file.get('file_size')
+            if declared is not None and (type(declared)is not int or not 0<declared<=limit):
+                raise AttachmentError('Файл слишком большой или пустой. Лимит — 10 МБ на файл.')
+            metadata=await bot_api(settings,'getFile',file_id=file['file_id'])
+            size=metadata.get('file_size')
+            if type(size)is not int or not 0<size<=limit:raise AttachmentError('Файл превышает лимит 10 МБ или его размер неизвестен.')
+            files.append({'file_id':file['file_id'],'name':file['name'],'mime':file['mime'],'size':size})
+    except (AttachmentError,TelegramAPIError) as cause:
+        command_view.set({'buttons':[[{'text':'К заявкам','command':'/support'}]]})
+        return str(cause) if isinstance(cause,AttachmentError) else 'Не удалось получить вложение из Telegram. Отправьте файл снова.'
+    parent=((context or (messages or [{}])[0]).get('reply_to_message') or {})
+    own=str(parent.get('from',{}).get('id'))==str(settings.get('bot_token','').split(':',1)[0])
+    reply_to=parent.get('message_id',0) if own else 0
+    match=re.match(r'^Заявка №([0-9a-f]{8})\n',parent.get('text','')) if own else None
+    payload={'text':prompt,'attachments':files,'request_id':incoming_request.get() or secrets.token_hex(16),
+             'reply_to':reply_to,'ticket_hint':match[1] if match else '',
+             'in_dialog':bool((access_details.get() or {}).get('support_dialog')) if in_dialog is None else bool(in_dialog)}
+    try:
+        async with httpx.AsyncClient(timeout=30,trust_env=False) as client:
+            response=await client.post('http://127.0.0.1:8000/api/assistant/bot-support',
+                headers={'Authorization':'Bearer '+settings['control_token'],'X-MCP-Actor':str(sender['id'])},json=payload)
+        if response.status_code>=500:raise DeliveryPending()
+        if response.status_code!=200:
+            detail=response.json().get('detail')
+            return detail if isinstance(detail,str) else 'Сообщение не сохранено. Откройте /support и повторите.'
+        value=response.json()
+    except httpx.TransportError:raise DeliveryPending() from None
+    except ValueError:raise DeliveryPending() from None
+    if value.get('handled') is False:return None
+    command_view.set(value)
+    return value['text']
 
 
 async def attachment_reply(settings, sender, prompt, messages, access):
@@ -655,16 +710,7 @@ async def scoped_reply(settings, sender, prompt, access):
     if detail.get('support_dialog') and command.startswith('/'):
         await server_command(settings, sender['id'], '/support cancel'); command_view.set(None)
     if detail.get('support_dialog') and not command.startswith('/'):
-        async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
-            try:
-                response = await client.post('http://127.0.0.1:8000/api/assistant/bot-support',
-                    headers={'Authorization': 'Bearer ' + settings['control_token'], 'X-MCP-Actor': str(sender['id'])},
-                    json={'text': prompt, 'request_id': incoming_request.get() or secrets.token_hex(16)})
-            except httpx.TransportError: raise DeliveryPending() from None
-        if response.status_code >= 500: raise DeliveryPending()
-        if response.status_code != 200: return 'Не удалось сохранить заявку. Откройте /support и повторите.'
-        value = response.json(); command_view.set(value)
-        return value['text']
+        return await support_reply(settings,sender,prompt,in_dialog=True)
     if detail.get('telegram_dialog') and command in ('/menu','/_refresh_menu','/start','/help','/admin','/myprofile','/setup'):
         await server_command(settings,sender['id'],'/telegram cancel'); command_view.set(None)
     if detail.get('telegram_dialog') and not command.startswith('/'):
@@ -993,7 +1039,7 @@ async def campaign_update(settings, update):
     if payload is None:return False
     try:await identify(settings,sender)
     except ContactBlocked:return True
-    if payload['kind'] == 'reply' and (access_details.get() or {}).get('support_dialog'):
+    if payload['kind'] == 'reply' and ((access_details.get() or {}).get('support_dialog') or support_ticket_reply(settings,message)):
         return False
     async with httpx.AsyncClient(timeout=15,trust_env=False) as client:
         try:
@@ -1069,13 +1115,24 @@ async def run_bot(settings):
             except Exception: logging.error('NoderaBot private command menu could not be updated')
         cached = delivery_record.get()
         cached_row = inbox.read(cached) if cached else {}
+        support_answer=None
+        support_context=(access_details.get() or {}).get('support_dialog') or cached_row.get('support_input')
+        own_reply=support_ticket_reply(settings,context or (messages or [{}])[0])
+        if 'answer' not in cached_row and not prompt.startswith('/') and (support_context or own_reply) and (cached_row.get('bot_interaction') is not False or cached_row.get('support_input')):
+            if cached and support_context:inbox.amend(cached,support_input=True)
+            try:support_answer=await support_reply(settings,sender,prompt,messages,context,in_dialog=support_context)
+            except httpx.TransportError:raise DeliveryPending() from None
+            if support_answer is not None:
+                support_context=True
+                if cached:inbox.amend(cached,support_input=True)
         if (cached_row.get('telegram_input') and access_details.get() is not None and
                 'telegram_read' in access_details.get().get('permissions', [])):
             access_details.set({**access_details.get(), 'telegram_dialog':True})
         telegram_input = (access_details.get() or {}).get('telegram_dialog') and not prompt.startswith('/') and not messages and not alert
         session_message = not messages and not alert and re.fullmatch(r'1[A-Za-z0-9_=-]{100,4095}', prompt)
-        if context and not telegram_input and not session_message:
-            await remember_incoming(settings, context)
+        if not telegram_input and not session_message and not support_context:
+            for message in messages or ([context] if context else []):
+                await remember_incoming(settings, message)
         if telegram_input:
             if cached: inbox.amend(cached, telegram_input=True)
         command = prompt.split()[0].split('@')[0].lower() if prompt else ''
@@ -1083,13 +1140,14 @@ async def run_bot(settings):
             command.startswith('/') or profile_state.get() in ('name','birthdate') or
             (access_details.get() or {}).get('admin_dialog') or (access_details.get() or {}).get('telegram_dialog') or (access_details.get() or {}).get('support_dialog') or
             re.fullmatch(r'1[A-Za-z0-9_=-]{100,4095}',prompt or '') or not access))
+        if support_context:deterministic=True
         # Persist routing before profile/admin state advances, including lost replies.
         if cached: inbox.amend(cached, bot_interaction=bool(deterministic))
         cleanup = list(cached_row.get('cleanup', []))
         if not cleanup:
             previous = ui_messages.get(str(actor), [])
             cleanup = list(previous) if isinstance(previous,list) else [previous]
-            if deterministic and context and context.get('chat',{}).get('id')==actor and context.get('from',{}).get('id')==actor:
+            if deterministic and not support_context and context and context.get('chat',{}).get('id')==actor and context.get('from',{}).get('id')==actor:
                 cleanup.append(context.get('message_id'))
             cleanup = list(dict.fromkeys(identity for identity in cleanup if type(identity) is int and identity>0))
             if cached: inbox.amend(cached, cleanup=cleanup)
@@ -1107,6 +1165,8 @@ async def run_bot(settings):
             same_scope = cached_row.get('answer_scope',scope if access_details.get() is None else None)==scope
             answer = cached_row['answer'] if cached_row.get('answer_access') == access and same_scope else 'Доступ изменился. Откройте /menu для доступных действий.'
             command_view.set(cached_row.get('view') if same_scope else None)
+        elif support_answer is not None:
+            answer=support_answer
         elif session_message and not session_removed:
             answer = ('Telegram API\nНе удалось удалить сообщение со строкой сессии. Эта строка не была обработана. '
                       'Удалите сообщение вручную и завершите соответствующий сеанс в Telegram → Настройки → Устройства. '
@@ -1123,7 +1183,7 @@ async def run_bot(settings):
             answer = await profile_reply(settings, actor, prompt)
             if answer is None: answer = await reply(settings, sender, prompt, access)
         elif messages and (access_details.get() or {}).get('support_dialog'):
-            answer = 'Для заявки пришлите текстовое описание одним сообщением. Вложения пока не принимаются. Отмена — /support cancel.'
+            answer = await support_reply(settings,sender,prompt,messages,context,in_dialog=True)
         elif alert:
             if access is not True or access_details.get() is not None and 'chat' not in access_details.get().get('permissions',[]):
                 answer = 'Разбор алерта доступен владельцу с доступом к ИИ.'
@@ -1216,13 +1276,13 @@ async def run_bot(settings):
         notice_token=queue_notice_claim.set(claim_notice)
         try:
             if row.get('edited'):
+                if support_ticket_reply(settings,row['context']):return
                 await remember_incoming(settings, row['context']); return
             messages = row.get('messages')
             prompt = row['prompt']
             if row.get('album'):
                 media_groups.pop(row['album'], None)
                 prompt = '\n'.join(message.get('caption', '').strip() for message in messages if message.get('caption'))
-                for message in messages: await remember_incoming(settings, message)
             await deliver(row['sender'], prompt, messages, row.get('alert'), context=row.get('context'))
         finally:
             incoming_request.reset(identity); delivery_record.reset(cached); access_details.reset(detail_token); command_view.reset(view_token); transient_sink.reset(sink_token)
