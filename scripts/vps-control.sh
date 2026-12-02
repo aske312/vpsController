@@ -2729,6 +2729,7 @@ PY
   fi
   export APP_VERSION BUILD_COMMIT RELEASE_CHANNEL
   export NEXT_PUBLIC_APP_VERSION="${APP_VERSION}"
+  export NEXT_PUBLIC_RELEASE_VERSION="${APP_VERSION}"
   export NEXT_PUBLIC_BUILD_COMMIT="${BUILD_COMMIT}"
   export NEXT_PUBLIC_RELEASE_CHANNEL="${RELEASE_CHANNEL}"
   if [[ ! -r "${INSTALL_CONFIG}" ]]; then
@@ -2930,6 +2931,10 @@ install_prebuilt_release() {
   [[ "${release_channel}" == "${expected_channel}" ]] || { rm -rf -- "${stage_root}"; die "ожидался канал ${expected_channel}, получен ${release_channel:-unknown}."; }
   [[ "${release_architecture}" == "$(system_architecture)" ]] || { rm -rf -- "${stage_root}"; die "архив предназначен для другой архитектуры."; }
   [[ "${release_commit}" =~ ^[0-9a-f]{40}$ ]] || { rm -rf -- "${stage_root}"; die "архив не содержит полный commit SHA."; }
+  if [[ -f "${payload}/api/release_metadata.py" ]]; then
+    python3 "${payload}/api/release_metadata.py" "${payload}" --channel "${expected_channel}" --architecture "$(system_architecture)" \
+      || { rm -rf -- "${stage_root}"; die "версия и метаданные подготовленного релиза не согласованы."; }
+  fi
   ensure_product_identity || { rm -rf -- "${stage_root}"; die "идентичность установленной редакции не прошла проверку."; }
   [[ -x "${payload}/node_modules/.bin/vinext" && -f "${payload}/dist/server/index.js" && -f "${payload}/api/main.py" ]] \
     || { rm -rf -- "${stage_root}"; die "в архиве отсутствует готовая web/API-сборка."; }

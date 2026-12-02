@@ -1,31 +1,76 @@
-"""Use the same prospective version for a tested tree and its production merge."""
+"""Explicit app versions, immutable RC identities and exact-tree promotion."""
+import argparse
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 
+STABLE = r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)'
 
-def release_version(root: Path, revision: str = 'HEAD') -> str:
+
+def release_plan(root: Path, revision='HEAD', channel='test'):
+    if channel not in ('test', 'production'):
+        raise ValueError('Invalid release channel')
+
     def git(*args):
-        return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
+        return subprocess.check_output(['git', *args], cwd=root, text=True, encoding='utf-8').strip()
 
-    base = json.loads((root / 'package.json').read_text(encoding='utf-8'))['version']
-    if not re.fullmatch(r'\d+\.\d+\.\d+', base):
-        raise ValueError('Invalid application version')
-    major_minor = base.rsplit('.', 1)[0]
-    tags = git('tag', '--list', f'pro-v{major_minor}.*', '--sort=-v:refname').splitlines()
-    if not tags:
-        return 'v' + base
-    latest = tags[0]
-    if not re.fullmatch(r'pro-v\d+\.\d+\.\d+', latest):
-        raise ValueError('Invalid production version tag')
-    # A protected PR may add a merge commit without changing the tested files.
-    if git('rev-parse', '--verify', latest + '^{tree}') == git('rev-parse', '--verify', revision + '^{tree}'):
-        return latest.removeprefix('pro-')
-    patch = max(int(base.rsplit('.', 1)[1]), int(latest.rsplit('.', 1)[1]) + 1)
-    return f'v{major_minor}.{patch}'
+    commit = git('rev-parse', '--verify', revision + '^{commit}')
+    tree = git('rev-parse', '--verify', commit + '^{tree}')
+    base = json.loads(git('show', commit + ':package.json'))['version']
+    if not isinstance(base, str) or not re.fullmatch(STABLE, base):
+        raise ValueError('package.json must contain an explicit stable X.Y.Z application version')
+    order = lambda version: tuple(map(int, version.split('.')))
+    tags = git('tag', '--list', 'pro-v*').splitlines()
+    stable = [tag for tag in tags if re.fullmatch('pro-v' + STABLE, tag)]
+    if stable and order(base) < max(order(tag.removeprefix('pro-v')) for tag in stable):
+        raise ValueError('Application version is older than a production version; use rollback instead of republishing')
+    version = 'v' + base
+    stable_tag = 'pro-' + version
+    if stable_tag in tags and git('rev-parse', stable_tag + '^{tree}') != tree:
+        raise ValueError('This application version already identifies different code; bump patch, minor or major explicitly')
+    candidates = []
+    for tag in tags:
+        match = re.fullmatch(re.escape(stable_tag) + r'-rc\.([1-9]\d*)', tag)
+        if match:
+            candidates.append((int(match[1]), tag))
+    matching = sorted((number, tag) for number, tag in candidates
+                      if git('rev-parse', tag + '^{tree}') == tree)
+    if channel == 'production':
+        if stable_tag not in tags and not matching:
+            raise ValueError('Production requires a tested RC with exactly the same application tree')
+        selected = stable_tag
+        candidate = matching[-1][1] if matching else ''
+        release_version = version
+    else:
+        number = max((number for number, _ in candidates), default=0) + 1
+        selected = matching[-1][1] if matching else stable_tag + '-rc.' + str(number)
+        candidate = selected
+        release_version = selected.removeprefix('pro-')
+    # Empty merge commits do not create a new identity for identical code.
+    release_commit = git('rev-parse', selected + '^{commit}') if selected in tags else commit
+    return {'version': version, 'release_version': release_version, 'channel': channel,
+            'commit': release_commit, 'tree': tree, 'candidate_tag': candidate, 'tag': selected}
+
+
+def release_version(root: Path, revision='HEAD'):
+    return release_plan(root, revision)['version']
 
 
 if __name__ == '__main__':
-    print(release_version(Path(__file__).resolve().parents[1], os.getenv('GITHUB_SHA') or 'HEAD'))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--revision', default=os.getenv('GITHUB_SHA') or 'HEAD')
+    parser.add_argument('--channel', choices=('test', 'production'), default='test')
+    parser.add_argument('--github-output', type=Path)
+    parser.add_argument('--json', action='store_true')
+    args = parser.parse_args()
+    try:
+        plan = release_plan(Path(__file__).resolve().parents[1], args.revision, args.channel)
+    except (ValueError, KeyError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(str(exc)) from None
+    if args.github_output:
+        with args.github_output.open('a', encoding='utf-8') as output:
+            for key, value in plan.items():
+                output.write(f'{key}={value}\n')
+    print(json.dumps(plan) if args.json else plan['version'])

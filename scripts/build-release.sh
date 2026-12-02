@@ -106,8 +106,20 @@ RELEASE_CHANNEL="${RELEASE_CHANNEL:-production}"
   || { echo "Invalid release channel: ${RELEASE_CHANNEL}" >&2; exit 1; }
 commit="${BUILD_COMMIT:-$(git -C "${ROOT_DIR}" rev-parse HEAD 2>/dev/null || printf manual)}"
 [[ "${commit}" =~ ^[0-9a-f]{40}$ ]] || { echo "Release requires a full git commit SHA: ${commit}" >&2; exit 1; }
-app_version="${RELEASE_VERSION:-$(node -e 'const p=require(process.argv[1]); const v=String(p.version||"1.0.0").split("."); process.stdout.write("v"+[v[0]||"1",v[1]||"0",v[2]||"0"].join("."))' "${ROOT_DIR}/package.json")}"
+app_version="${RELEASE_VERSION:-$(node -e 'process.stdout.write("v"+require(process.argv[1]).version)' "${ROOT_DIR}/package.json")}"
 [[ "${app_version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release version: ${app_version}" >&2; exit 1; }
+release_version="${RELEASE_BUILD_VERSION:-${app_version}}"
+if [[ "${RELEASE_CHANNEL}" == "test" ]]; then
+  [[ "${release_version}" == "${app_version}-rc."* && "${release_version#"${app_version}-rc."}" =~ ^[1-9][0-9]*$ ]] \
+    || { echo "Test builds require RELEASE_BUILD_VERSION=${app_version}-rc.N from the verified release plan" >&2; exit 1; }
+else
+  [[ "${release_version}" == "${app_version}" ]] || { echo "Production release must use the stable application version" >&2; exit 1; }
+fi
+application_tree="${APPLICATION_TREE:-$(git -C "${ROOT_DIR}" rev-parse HEAD^{tree})}"
+[[ "$(git -C "${ROOT_DIR}" rev-parse HEAD^{tree})" == "${application_tree}" ]] \
+  || { echo "Application tree changed after verification" >&2; exit 1; }
+[[ "$(git -C "${ROOT_DIR}" rev-parse "${commit}^{tree}")" == "${application_tree}" ]] \
+  || { echo "Build commit does not identify the verified code" >&2; exit 1; }
 case "$(uname -m)" in
   x86_64|amd64) release_architecture="amd64" ;;
   aarch64|arm64) release_architecture="arm64" ;;
@@ -117,6 +129,7 @@ esac
 (
   cd "${ROOT_DIR}"
   export NEXT_PUBLIC_APP_VERSION="${app_version}"
+  export NEXT_PUBLIC_RELEASE_VERSION="${release_version}"
   export NEXT_PUBLIC_BUILD_COMMIT="${commit}"
   export NEXT_PUBLIC_RELEASE_CHANNEL="${RELEASE_CHANNEL}"
   # CI already installed and checked these dependencies in this same job.
@@ -152,10 +165,11 @@ cp -a "${RUNTIME_DIR}/node_modules" "${STAGE}/node_modules"
   node --input-type=module -e "await import('rolldown')"
 )
 
-printf 'schema=1\nedition=%s\nchannel=%s\nversion=%s\ncommit=%s\nbuilt_at=%s\nplatform=linux\narchitecture=%s\nmihomo=%s\nxray=26.3.27+vps1\n' \
+printf 'schema=1\nedition=%s\nchannel=%s\nversion=%s\ncommit=%s\nbuilt_at=%s\nplatform=linux\narchitecture=%s\nmihomo=%s\nxray=26.3.27+vps1\nrelease_version=%s\napplication_tree=%s\n' \
   "${RELEASE_EDITION}" "${RELEASE_CHANNEL}" "${app_version}" "${commit}" \
-  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${release_architecture}" "${MIHOMO_VERSION}" \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${release_architecture}" "${MIHOMO_VERSION}" "${release_version}" "${application_tree}" \
   >"${STAGE}/.prebuilt-release"
+python3 "${STAGE}/api/release_metadata.py" "${STAGE}" --channel "${RELEASE_CHANNEL}" --commit "${commit}" --tree "${application_tree}"
 
 (
   cd "${STAGE}"

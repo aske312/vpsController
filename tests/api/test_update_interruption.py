@@ -97,6 +97,18 @@ printf 'RESULT:%s\\nACTIVE:%s\\nBACKUP:%s\\n' "$result" "$UPDATE_SWAP_ACTIVE" "$
         self.assertFalse(self.previous.exists())
         self.assertLess(output.index("SERVICE:is-active"), output.index("REMOVE:"))
 
+    def test_failed_semver_migration_restores_legacy_metadata_and_preserves_data(self):
+        legacy = 'schema=1\nversion=v0.3.23\ncommit=' + 'a' * 40 + '\n'
+        (self.previous / '.prebuilt-release').write_text(legacy)
+        (self.installed / '.prebuilt-release').write_text('schema=1\nversion=v4.10.0\nrelease_version=v4.10.0-rc.1\n')
+        self.data.mkdir()
+        (self.data / 'subscriptions.fixture').write_bytes(b'existing subscription and user records')
+        result = self.invoke()
+        self.assertIn('RESULT:0', result)
+        self.assertEqual((self.installed / '.prebuilt-release').read_text(), legacy)
+        self.assertEqual((self.data / 'subscriptions.fixture').read_bytes(), b'existing subscription and user records')
+        self.assertEqual((self.installed / 'venv/runtime').read_text(), 'retained runtime')
+
     def test_runtime_transfer_failure_never_moves_or_cleans_releases(self):
         output = self.invoke("runtime")
         self.assertIn("RESULT:1", output)

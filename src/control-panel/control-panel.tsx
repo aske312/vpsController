@@ -47,7 +47,7 @@ function SectionLoading() {
   return <div role="status" aria-live="polite">Загрузка раздела…</div>;
 }
 
-const appVersion = process.env.NEXT_PUBLIC_APP_VERSION || "v1.0.0";
+const appVersion = process.env.NEXT_PUBLIC_RELEASE_VERSION || process.env.NEXT_PUBLIC_APP_VERSION || "v1.0.0";
 const buildCommit = process.env.NEXT_PUBLIC_BUILD_COMMIT || "unknown";
 const releaseChannel = process.env.NEXT_PUBLIC_RELEASE_CHANNEL || "production";
 

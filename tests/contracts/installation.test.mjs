@@ -121,9 +121,10 @@ test("поставка содержит установщик, образы и р
 });
 
 test("PRO publishes rolling pre-releases from test-pro and keeps production updates on pro", async () => {
-  const [api, page, manager, releaseWorkflow, testWorkflow] = await Promise.all([
+  const [api, page, manager, releaseWorkflow, testWorkflow, publisher] = await Promise.all([
     readApiSources(), readUiSources(), read("scripts/vps-control.sh"),
     read(".github/workflows/release.yml"), read(".github/workflows/ci.yml"),
+    read("scripts/publish-release.py"),
   ]);
   assert.match(manager, /PRODUCT_EDITION="pro"/);
   assert.match(manager, /PRODUCTION_BRANCH="pro"/);
@@ -150,10 +151,10 @@ test("PRO publishes rolling pre-releases from test-pro and keeps production upda
   assert.match(manager, /архив редакции \$\{release_edition:-unknown\} нельзя установить поверх \$\{PRODUCT_EDITION\}/);
   assert.match(page, /production-версия PRO/);
   assert.match(releaseWorkflow, /branches: \[pro, test-pro\]/);
-  assert.match(releaseWorkflow, /release_tag="pro-test-latest"/);
-  assert.match(releaseWorkflow, /release_flags=\(--prerelease\)/);
-  assert.match(releaseWorkflow, /release_tag="pro-latest"/);
-  assert.match(releaseWorkflow, /github\.ref_name == 'test-pro' && 'test' \|\| 'production'/);
+  assert.match(releaseWorkflow, /run: python3 scripts\/publish-release\.py/);
+  assert.match(publisher, /alias = 'pro-test-latest' if plan\['channel'\] == 'test' else 'pro-latest'/);
+  assert.match(publisher, /'prerelease': plan\['channel'\] == 'test'/);
+  assert.match(releaseWorkflow, /github\.ref_name == 'pro' && 'production' \|\| 'test'/);
   assert.match(releaseWorkflow, /ubuntu-24\.04-arm/);
   assert.doesNotMatch(releaseWorkflow, /verify:\s*\n\s+if:/);
   assert.match(releaseWorkflow, /publish:\s*\n\s+needs: \[verify, package\]\s*\n\s+if: always\(\) && needs\.verify\.result == 'success' && needs\.package\.result == 'success'/);
@@ -169,7 +170,10 @@ test("PRO publishes rolling pre-releases from test-pro and keeps production upda
     assert.match(workflow, /architecture: arm64\s*\n\s+runner: ubuntu-24\.04-arm\s/);
     assert.match(workflow, /run: bash scripts\/build-release\.sh/);
   }
-  assert.match(testWorkflow, /RELEASE_CHANNEL: test/);
+  assert.match(testWorkflow, /github\.base_ref == 'pro' && 'production' \|\| 'test'/);
+  for (const workflow of [testWorkflow, releaseWorkflow]) {
+    assert.match(workflow, /RELEASE_CHANNEL: \$\{\{ needs\.verify\.outputs\.channel \}\}/);
+  }
   assert.doesNotMatch(testWorkflow, /upload-artifact|gh release|contents: write/);
 });
 

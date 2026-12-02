@@ -157,12 +157,15 @@ restore_update_gateway
     def test_dependency_failure_never_stops_services_or_swaps_release(self):
         self.failed_release_update('runtime_dependencies.py')
 
+    def test_invalid_new_version_metadata_never_stops_services_or_swaps_release(self):
+        self.failed_release_update('release_metadata.py')
+
     def failed_release_update(self, failing_script):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             payload = root / "vps-control-release"
             installed = root / "installed"
-            for name in ["node_modules/.bin/vinext", "dist/server/index.js", "api/main.py", "api/requirements.txt", "api/gateway_config.py", "api/runtime_dependencies.py", ".prebuilt-release"]:
+            for name in ["node_modules/.bin/vinext", "dist/server/index.js", "api/main.py", "api/requirements.txt", "api/gateway_config.py", "api/runtime_dependencies.py", ".prebuilt-release"] + (["api/release_metadata.py"] if failing_script == 'release_metadata.py' else []):
                 path = payload / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("")

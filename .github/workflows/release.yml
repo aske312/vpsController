@@ -64,6 +64,12 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      release_version: ${{ steps.version.outputs.release_version }}
+      channel: ${{ steps.version.outputs.channel }}
+      commit: ${{ steps.version.outputs.commit }}
+      tree: ${{ steps.version.outputs.tree }}
+      candidate_tag: ${{ steps.version.outputs.candidate_tag }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Require all verification results
         env:
@@ -75,9 +81,9 @@ jobs:
           fetch-depth: 0
       - name: Select application version
         id: version
-        run: |
-          version="$(python3 scripts/release-version.py)"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+        env:
+          RELEASE_PLAN_CHANNEL: ${{ github.ref_name == 'pro' && 'production' || 'test' }}
+        run: python3 scripts/release-version.py --channel "$RELEASE_PLAN_CHANNEL" --github-output "$GITHUB_OUTPUT" --json
 
   package:
     name: package (${{ matrix.architecture }}, ${{ matrix.runner }})
@@ -94,21 +100,25 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/release-cache
       - name: Build PRO archive
         env:
           RELEASE_SKIP_INSTALL: '1'
           RELEASE_CACHE_DIR: ${{ github.workspace }}/.runtime/release-cache
           RELEASE_RUNTIME_DIR: ${{ github.workspace }}/.runtime/release-runtime
-          BUILD_COMMIT: ${{ github.sha }}
+          BUILD_COMMIT: ${{ needs.verify.outputs.commit }}
           RELEASE_EDITION: pro
-          RELEASE_CHANNEL: ${{ github.ref_name == 'test-pro' && 'test' || 'production' }}
+          RELEASE_CHANNEL: ${{ needs.verify.outputs.channel }}
           RELEASE_BRANCH: ${{ github.ref_name }}
           RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+          RELEASE_BUILD_VERSION: ${{ needs.verify.outputs.release_version }}
+          APPLICATION_TREE: ${{ needs.verify.outputs.tree }}
         run: bash scripts/build-release.sh "outputs/vps-control-pro-linux-${{ matrix.architecture }}.tar.gz"
       - name: Verify prepared PRO archive
         env:
-          BUILD_COMMIT: ${{ github.sha }}
+          BUILD_COMMIT: ${{ needs.verify.outputs.commit }}
         run: bash scripts/verify-release.sh "outputs/vps-control-pro-linux-${{ matrix.architecture }}.tar.gz"
       - uses: actions/upload-artifact@v4
         with:
@@ -136,35 +146,14 @@ jobs:
           pattern: pro-*
           path: outputs
           merge-multiple: true
-      - name: Publish PRO release
+      - name: Publish immutable release and compatibility alias
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if [[ "$GITHUB_REF_NAME" == "test-pro" ]]; then
-            release_tag="pro-test-latest"
-            release_title="Test build ${VERSION} (test-pro)"
-            release_notes="Rolling PRO test build ${VERSION} for ${GITHUB_SHA}. Not a production release."
-            release_flags=(--prerelease)
-          else
-            release_tag="pro-latest"
-            release_title="PRO ${VERSION}"
-            release_notes="PRO production release ${VERSION} for ${GITHUB_SHA}"
-            release_flags=()
-          fi
-          gh release delete "$release_tag" --cleanup-tag --yes || true
-          gh release create "$release_tag" outputs/vps-control-pro-linux-*.tar.gz \
-            --target "$GITHUB_SHA" \
-            --title "$release_title" \
-            --notes "$release_notes" \
-            "${release_flags[@]}" \
-            --latest=false
-          gh release edit "$release_tag" --draft=false
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$release_tag" \
-            | python3 scripts/verify-published-release.py "$release_tag" "$GITHUB_SHA"
-          [[ "$GITHUB_REF_NAME" == "pro" ]] || exit 0
-          version_tag="pro-${VERSION}"
-          if ! git rev-parse "$version_tag" >/dev/null 2>&1; then
-            git tag "$version_tag" "$GITHUB_SHA"
-            git push origin "$version_tag"
-          fi
+          PLAN_VERSION: ${{ needs.verify.outputs.version }}
+          PLAN_RELEASE_VERSION: ${{ needs.verify.outputs.release_version }}
+          PLAN_CHANNEL: ${{ needs.verify.outputs.channel }}
+          PLAN_COMMIT: ${{ needs.verify.outputs.commit }}
+          PLAN_TREE: ${{ needs.verify.outputs.tree }}
+          PLAN_CANDIDATE_TAG: ${{ needs.verify.outputs.candidate_tag }}
+          PLAN_TAG: ${{ needs.verify.outputs.tag }}
+        run: python3 scripts/publish-release.py
