@@ -18,6 +18,7 @@
 !/tests/relay_security_test.py
 !/tests/relay_activation_test.py
 !/tests/relay_update_test.py
+!/tests/panel_delivery_test.py
 !/tests/relay_update_smoke.py
 !/tests/relay_systemd_smoke.py
 !/tests/installer_routing_test.py
