@@ -7,14 +7,39 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from tests.api.support import api
 import relay_release_delivery as delivery
+from relay_client import RelayClient, AgentAPIError
 
 
 class DeliveryAuthorizationTests(unittest.TestCase):
+    def test_controller_configures_source_through_real_pinned_client_admission(self):
+        host = {'id':'a'*32, 'token':'s'*48}
+        client = RelayClient('https://85.209.155.229:9443', host['token'], hashlib.sha256(b'certificate').hexdigest())
+        connection = Mock()
+        connection.sock.getpeercert.return_value = b'certificate'
+        connection.getresponse.return_value.status = 200
+        connection.getresponse.return_value.read.return_value = b'{"configured":true}'
+        with patch('relay_client.http.client.HTTPSConnection', return_value=connection):
+            delivery.configure(SimpleNamespace(PUBLIC_DOMAIN='panel.example'), host, client)
+        method, path, body, headers = connection.request.call_args.args
+        self.assertEqual((method, path), ('PUT', '/v1/update-source'))
+        self.assertEqual(json.loads(body), delivery.source(SimpleNamespace(PUBLIC_DOMAIN='panel.example'), host))
+        self.assertEqual(headers['Authorization'], 'Bearer '+host['token'])
+        connection.close.assert_called_once()
+        connection.reset_mock()
+        connection.sock.getpeercert.return_value = b'wrong certificate'
+        with patch('relay_client.http.client.HTTPSConnection', return_value=connection):
+            with self.assertRaises(AgentAPIError):
+                delivery.configure(SimpleNamespace(PUBLIC_DOMAIN='panel.example'), host, client)
+        connection.request.assert_not_called()
+        with patch('relay_client.http.client.HTTPSConnection') as transport:
+            with self.assertRaises(ValueError): client.request('PUT', '/v1/update-source/other', {})
+            transport.assert_not_called()
+
     def test_only_enabled_registered_nodes_receive_packages_and_tokens_are_domain_separated(self):
         host = {'id':'a'*32, 'token':'synthetic-controller-token', 'enabled':True}
         registry = {'hosts':[host]}
