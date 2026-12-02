@@ -88,9 +88,26 @@ def reserve_tag(github, tag, commit):
         github.request('git/refs', 'POST', {'ref': 'refs/tags/' + tag, 'sha': commit})
 
 
+def find_release(github, tag):
+    release = github.request('releases/tags/' + tag, missing=True)
+    if release is not None:
+        return release
+    # The by-tag endpoint returns 404 for drafts. Authenticated listing includes
+    # drafts, so an interrupted upload must be reconciled before creating one.
+    page = 1
+    while True:
+        records = github.request(f'releases?per_page=100&page={page}')
+        for record in records:
+            if record['tag_name'] == tag:
+                return github.request('releases/' + str(record['id']))
+        if len(records) < 100:
+            return None
+        page += 1
+
+
 def versioned_release(github, plan, artifacts, folder):
     tag = plan['tag']
-    release = github.request('releases/tags/' + tag, missing=True)
+    release = find_release(github, tag)
     if release and (release['target_commitish'] != plan['commit'] or release.get('prerelease') != (plan['channel'] == 'test')):
         raise ValueError('Immutable release identity changed')
     reserve_tag(github, tag, plan['commit'])
@@ -104,7 +121,7 @@ def versioned_release(github, plan, artifacts, folder):
     if missing:
         if not release.get('draft'): raise ValueError('Published immutable release is incomplete; assets will not be replaced')
         github.upload(tag, missing)
-    release = github.request('releases/tags/' + tag)
+    release = github.request('releases/' + str(release['id']))
     if sorted(asset['name'] for asset in release.get('assets', [])) != sorted(NAMES):
         raise ValueError('Canonical release must contain both architecture archives')
     github.download(tag, folder)
@@ -136,7 +153,7 @@ def publish(github, plan, artifacts):
         folder = Path(name)
         canonical = versioned_release(github, plan, artifacts, folder)
         alias = 'pro-test-latest' if plan['channel'] == 'test' else 'pro-latest'
-        current = github.request('releases/tags/' + alias, missing=True)
+        current = find_release(github, alias)
         expected = {a['name']: a['digest'] for a in canonical['assets']}
         if current and current.get('target_commitish') == plan['commit'] and not current.get('draft') and current.get('prerelease') == (plan['channel'] == 'test') and {
                 a['name']: a.get('digest') for a in current.get('assets', [])} == expected:
@@ -152,7 +169,7 @@ def publish(github, plan, artifacts):
             'body': f"Canonical release: {plan['tag']}. Application version: {plan['version']}.",
             'draft': True, 'prerelease': plan['channel'] == 'test', 'make_latest': 'false'})
         github.upload(alias, [folder / name for name in NAMES])
-        prepared = github.request('releases/tags/' + alias)
+        prepared = github.request('releases/' + str(rolling['id']))
         if len(prepared.get('assets', [])) != len(NAMES) or any(a.get('state') != 'uploaded' for a in prepared['assets']) or {
                 a['name']: a.get('digest') for a in prepared['assets']} != expected:
             raise ValueError('Prepared channel alias differs from the canonical release')

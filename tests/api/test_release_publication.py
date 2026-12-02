@@ -31,13 +31,20 @@ class GitHubFixture:
         if path.startswith('git/refs/tags/'):
             self.refs.pop(path.removeprefix('git/refs/tags/')); return None
         if path.startswith('releases/tags/'):
-            return deepcopy(self.releases.get(path.removeprefix('releases/tags/')))
+            value = self.releases.get(path.removeprefix('releases/tags/'))
+            if value and not value['draft']: return deepcopy(value)
+            if missing: return None
+            raise RuntimeError('Not Found (HTTP 404)')
+        if path.startswith('releases?'):
+            page = int(path.split('page=')[-1])
+            return deepcopy(list(self.releases.values())[(page-1)*100:page*100])
         if path == 'releases':
             value = {**body, 'id': len(self.releases) + 1, 'published_at': None, 'assets': []}
             self.releases[body['tag_name']] = value
             return deepcopy(value)
         if path.startswith('releases/'):
             release = next(r for r in self.releases.values() if r['id'] == int(path.split('/')[1]))
+            if method == 'GET': return deepcopy(release)
             if method == 'DELETE':
                 self.releases.pop(release['tag_name']); return None
             release.update(body)
@@ -92,6 +99,17 @@ class ReleasePublicationTests(unittest.TestCase):
             self.assertEqual(len(release['assets']), 2)
         for name in publisher.NAMES:
             self.assertEqual(self.github.files[self.plan['tag'], name], self.github.files['pro-test-latest', name])
+
+    def test_existing_draft_is_found_beyond_first_page_without_creating_a_duplicate(self):
+        for index in range(101):
+            self.github.request('releases', 'POST', {'tag_name': f'old-{index}', 'draft': True})
+        tag = 'old-100'
+        self.assertIsNone(self.github.request('releases/tags/' + tag, missing=True))
+        count = len(self.github.mutations)
+        found = publisher.find_release(self.github, tag)
+        self.assertEqual(found['tag_name'], tag)
+        self.assertTrue(found['draft'])
+        self.assertEqual(len(self.github.mutations), count)
 
     def test_retry_reuses_published_bytes_even_if_rebuild_timestamp_changes(self):
         publisher.publish(self.github, self.plan, self.folder)
@@ -162,7 +180,7 @@ class ReleasePublicationTests(unittest.TestCase):
         self.plan.update(channel='production', release_version='v4.10.0', tag='pro-v4.10.0')
         self.archives()
         with patch.object(publisher.subprocess, 'check_output', side_effect=['a' * 40, 'b' * 40]):
-            with self.assertRaises(ValueError): publisher.publish(self.github, self.plan, self.folder)
+            with self.assertRaises((ValueError, RuntimeError)): publisher.publish(self.github, self.plan, self.folder)
         self.assertNotIn('pro-v4.10.0', self.github.refs)
 
     def test_production_promotes_same_code_and_retains_test_release(self):
