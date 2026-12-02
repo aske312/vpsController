@@ -76,9 +76,20 @@ class RelayPathHealthTests(unittest.TestCase):
         self.assertIsNone(self.snapshot(131))
 
     def test_control_outage_never_marks_every_relay_as_filtered(self):
+        self.observe(1, self.ready, 90)
         for index in (0, 1):
             self.observe(index, self.failed, 100)
             self.observe(index, self.failed, 131)
+        self.assertEqual(self.snapshot(131), 'unconfirmed')
+
+    def test_disabled_or_offline_control_does_not_confirm_current_filtering(self):
+        self.observe(1, self.ready, 100)
+        self.observe(0, self.failed, 100)
+        self.observe(0, self.failed, 131)
+        self.hosts[1]['enabled'] = False
+        self.assertEqual(self.snapshot(131), 'unconfirmed')
+        self.hosts[1]['enabled'] = True
+        self.hosts[1]['state'] = 'unknown'
         self.assertEqual(self.snapshot(131), 'unconfirmed')
 
     def test_corrupt_cache_does_not_break_inventory_or_reuse_false_evidence(self):

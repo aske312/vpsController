@@ -77,10 +77,16 @@ def annotate(control, hosts, *, now=None):
         # never clears a data-plane failure.
         good = max((s['at'] for s in current if s['state'] == 'ready'), default=0)
         failures = [s for s in current if s['state'] == 'filtered' and s['at'] > good]
-        control_ok = any(other['id'] != host['id'] and any(
-            s.get('state') == 'ready' and 0 <= now - s.get('at', 0) <= TTL
-            and s.get('signature') == signature(control, other, other.get('client_address') or control.client(other).host)
-            for s in records[other['id']]) for other in hosts)
+        control_ok = False
+        for other in hosts:
+            if other['id'] == host['id'] or other.get('enabled', True) is False or other.get('state', 'connected') != 'connected':
+                continue
+            other_seal = signature(control, other, other.get('client_address') or control.client(other).host)
+            observations = [s for s in records[other['id']]
+                            if s.get('signature') == other_seal and 0 <= now - s.get('at', 0) <= TTL]
+            if observations and observations[-1]['state'] == 'ready':
+                control_ok = True
+                break
         suspected = (len(failures) >= 2 and failures[-1]['at'] - failures[0]['at'] >= 30 and control_ok)
         host['path_health'] = {'state': 'suspected_filtering' if suspected else 'ready' if current[-1]['state'] == 'ready' else 'unconfirmed',
                                'address': address, 'checked_at': failures[-1]['at'] if suspected else current[-1]['at'], 'samples': len(failures),
