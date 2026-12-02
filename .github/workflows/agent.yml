@@ -47,6 +47,7 @@ jobs:
           python3 tests/relay_security_test.py
           python3 tests/relay_activation_test.py
           python3 tests/relay_update_test.py
+          python3 tests/panel_delivery_test.py
       - name: Install twice in isolated namespaces without a panel
         run: |
           sudo python3 tests/relay_standalone_smoke.py .

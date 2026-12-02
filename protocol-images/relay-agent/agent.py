@@ -58,6 +58,22 @@ def public_route(config):
     return result
 
 
+def validate_source(value):
+    from urllib.parse import urlsplit
+    if not isinstance(value, dict) or set(value) != {'url', 'host_id', 'credential'}:
+        raise ValueError('Invalid update source')
+    if any(not isinstance(item, str) for item in value.values()):
+        raise ValueError('Invalid update source')
+    url = urlsplit(value['url'])
+    if (len(value['url']) > 1024 or url.scheme != 'https' or not url.hostname
+            or url.username or url.password or url.query or url.fragment
+            or url.path != '/relay-agent/releases' or url.port not in (None, 443)
+            or not re.fullmatch(r'[0-9a-f]{32}', value['host_id'])
+            or not re.fullmatch(r'[0-9a-f]{64}', value['credential'])):
+        raise ValueError('Invalid update source')
+    return dict(value)
+
+
 class ControllerPolicy:
     def __init__(self, state_dir, atomic):
         self.path = Path(state_dir) / 'controller.json'
@@ -164,7 +180,7 @@ async def connect_request(reader, writer, config):
         raise SecurityError('TCP ingress authentication or destination rejected') from None
 
 
-VERSION = '1.6.8'
+VERSION = '1.6.9'
 CONFIG_DIR = Path('/etc/vps-control-relay-agent')
 STATE_DIR = Path('/var/lib/vps-control-relay-agent')
 API_PORT = 9443
@@ -1929,6 +1945,15 @@ class Agent:
             async with self.lock:
                 try: return self.security.bind(peer, body)
                 except (SecurityError, ValueError) as exc: raise RelayError(str(exc), getattr(exc, 'status', 422)) from None
+        if path == '/v1/update-source' and method == 'PUT':
+            try: source = validate_source(body)
+            except (ValueError, TypeError) as exc: raise RelayError('Invalid update source', 422) from None
+            async with self.lock:
+                saved = self.state_dir/'update-source.json'
+                try: unchanged = read_json(saved) == source
+                except (OSError, ValueError, TypeError): unchanged = False
+                if not unchanged: atomic_json(saved, source)
+            return {'configured': True}
         if method == 'GET' and path == '/v1/status':
             return {'api_version': 1, 'version': VERSION, 'revision': self.revision,
                     'routes': len(self.routes) if self.enabled else len(self.configs()), 'enabled':self.enabled,
@@ -1936,7 +1961,7 @@ class Agent:
                     'listen_ports': {'min': PORT_MIN, 'max': PORT_MAX}, 'max_routes': MAX_ROUTES,
                     'addresses': read_inventory(self.config_dir, self.settings()),
                     'updates': self.update_status(),
-                    'capabilities': ['udp-measurement-v1', 'manual-update-v1', 'private-transport-v1', 'interval-diagnostics-v1', 'controller-binding-v1', 'authenticated-tcp-v1', 'activation-v1'],
+                    'capabilities': ['udp-measurement-v1', 'manual-update-v1', 'panel-update-source-v1', 'private-transport-v1', 'interval-diagnostics-v1', 'controller-binding-v1', 'authenticated-tcp-v1', 'activation-v1'],
                     'security': self.security.snapshot(self.configs()),
                     'limits': dict(self.limits),
                     'address_checks': self.address_checks(),
@@ -2002,6 +2027,12 @@ class Agent:
             self.routes[route_id] = route
             return {'revision': self.revision, 'item': route.status()}
 
+    def update_channel(self):
+        try:
+            value = read_json(self.config_dir/'channel.json')
+            return value['channel'] if value in ({'channel': 'stable'}, {'channel': 'test'}) else 'unknown'
+        except (OSError, ValueError, TypeError): return 'stable'
+
     def update_status(self):
         enabled = False
         try:
@@ -2015,7 +2046,7 @@ class Agent:
                 raise ValueError('Invalid update status')
             if any(key in value and not isinstance(value[key], str) for key in ('checked_at', 'version')):
                 raise ValueError('Invalid update metadata')
-            result = {'enabled': enabled, 'interval_hours': 24,
+            result = {'enabled': enabled, 'interval_hours': 24, 'channel': self.update_channel(),
                       **{key: value[key] for key in ('state', 'checked_at', 'version') if key in value}}
             manual = self.manual_update_status()
             if manual is not None and not isinstance(manual, dict): raise ValueError('Invalid manual update status')
