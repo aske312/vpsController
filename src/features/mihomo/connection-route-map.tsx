@@ -33,7 +33,7 @@ export function profileConnectionRoute(connection: ProfileConnection, inventory:
   const cdnRelay = mode === "cdn" && settings.relay_cdn === true;
   const afterCdn = cdnRelay && settings.relay_cdn_mode !== "before_cdn";
   return { mode: modes.tls && isRelayOriginTls(settings) ? "tls" : mode, originAddress: origin, originPort: port, domain,
-    ...(relay ? { relay: { address, port: relayListenPort(host, inventory.status?.origin_ip, port, transports, cdnRelay && !afterCdn ? domain : undefined), afterCdn } } : {}) };
+    ...(relay ? { relay: { address, port: relayListenPort(host, inventory.status?.origin_ip, port, transports, cdnRelay && !afterCdn ? domain : undefined, settings.relay_transport === "tcp"), afterCdn } } : {}) };
 }
 
 export function connectionPort(value: unknown): number | undefined {
@@ -42,11 +42,11 @@ export function connectionPort(value: unknown): number | undefined {
   return Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined;
 }
 
-export function relayListenPort(host: RelayHost | undefined, origin: string | undefined, port: number | undefined, transports: string[], cdnDomain?: string): number | undefined {
+export function relayListenPort(host: RelayHost | undefined, origin: string | undefined, port: number | undefined, transports: string[], cdnDomain?: string, authenticated = false): number | undefined {
   if (!host || !port) return;
-  const routes = host.routes.filter(route => cdnDomain
+  const routes = host.routes.filter(route => (!authenticated || route.auth) && (cdnDomain
     ? route.cdn_domain === cdnDomain && route.target_port === 443 && route.transport === "tcp"
-    : !route.cdn_domain && route.target_ip === origin && route.target_port === port && transports.includes(route.transport));
+    : !route.cdn_domain && route.target_ip === origin && route.target_port === port && transports.includes(route.transport)));
   return routes.filter(route => cdnDomain || transports.every(transport => routes.some(other => other.transport === transport && other.listen_port === route.listen_port)))
     .sort((left, right) => left.listen_port - right.listen_port)[0]?.listen_port;
 }
@@ -83,7 +83,7 @@ export function ConnectionRouteMap({ route }: { route: ConnectionRoute }) {
   const hops = route.mode === "cdn"
     ? route.relay?.afterCdn ? [cdn, relay!, origin] : [relay, cdn, origin]
     : [relay, { ...origin, address: !relay && route.domain && ["tls", "udp"].includes(route.mode) ? route.domain : origin.address }];
-  const inner: RouteHop[] = route.inner ? [{ kind: "vps", label: "Snell v6", ...route.inner }] : [];
+  const inner: RouteHop[] = route.inner ? [{ kind: "vps", label: "Snell", ...route.inner }] : [];
   const paths = [[client, ...hops.filter((hop): hop is RouteHop => Boolean(hop)), ...inner, internet]];
   if (route.mode === "both") paths.push([client, cdn, { ...origin, port: 443 }, internet]);
   const text = paths.map(path => path.map(hopText).join(" → ")).join("; ");

@@ -11,11 +11,15 @@ def validate(connections):
         if not isinstance(carrier_id, str):
             raise ValueError('Некорректный внешний канал Snell')
         if item['component'] == 'transport-snell':
+            if settings.get('relay_transport', 'auto') not in ('auto', 'tcp'):
+                raise ValueError('Некорректный транспорт Relay для Snell')
             if (settings.get('route_mode', 'direct') != 'direct' or settings.get('cdn_enabled')
                     or settings.get('cdn_domain') or settings.get('tls_domain') or settings.get('relay_cdn')):
                 raise ValueError('Snell v6 не поддерживает HTTP-CDN напрямую. Выберите внешний канал Xray TLS/CDN')
         if not carrier_id:
             continue
+        if settings.get('relay_transport', 'auto') != 'auto':
+            raise ValueError('Выберите внешний Xray-канал или защищённый TCP Relay для Snell')
         carrier = by_id.get(carrier_id)
         if (item['component'] != 'transport-snell' or not carrier or carrier['component'] != 'transport-reality'
                 or carrier.get('device_id') != item.get('device_id')

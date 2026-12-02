@@ -18,6 +18,7 @@ export type RelayRoute = {
   device_test?: RelayDeviceTest;
 };
 export type RelayHost = {
+  path_health?: { state: "suspected_filtering" | "ready" | "unconfirmed"; address: string; checked_at: number; samples: number; attribution: "unconfirmed" };
   country_code_override?: string;
   id: string; name: string; agent_url: string; client_address?: string; certificate_sha256: string; api_version: 1;
   token_configured: boolean; state: "connected" | "unknown"; version?: string; agent_revision?: number;
@@ -104,6 +105,12 @@ export function relaySnapshot(value: unknown): RelayStatus {
         || (security.state === "unpaired") !== (security.controller_ip === null) || security.api_source_restricted !== (security.controller_ip !== null)) return invalid();
     }
     if (host.excluded_addresses !== undefined && (!Array.isArray(host.excluded_addresses) || host.excluded_addresses.some(address => typeof address !== "string" || !address || address.length > 253))) return invalid();
+    if (host.path_health !== undefined) {
+      const health = host.path_health;
+      if (!object(health) || !["suspected_filtering", "ready", "unconfirmed"].includes(String(health.state))
+        || typeof health.address !== "string" || !finite(health.checked_at, 253402300799)
+        || !integer(health.samples, 0, 8) || health.attribution !== "unconfirmed") return invalid();
+    }
     if (host.updates !== undefined && (!object(host.updates) || typeof host.updates.enabled !== "boolean" || host.updates.interval_hours !== 24 || !["unchecked", "current", "updated", "disabled", "failed", "unknown"].includes(String(host.updates.state)))) return invalid();
     if (host.address_checks !== undefined && (!Array.isArray(host.address_checks) || host.address_checks.length > 64 || host.address_checks.some(item => !object(item) || typeof item.domain !== "string" || !["verified", "dns_only", "unresolved", "mismatch"].includes(String(item.state))))) return invalid();
     if (host.addresses !== undefined) {

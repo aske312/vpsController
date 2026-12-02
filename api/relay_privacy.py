@@ -188,6 +188,15 @@ def omit_unavailable_nodes(config, blocked):
         group['proxies']=[name for name in group['proxies'] if name not in blocked]
         if not group['proxies']:
             name=group['name'];group.clear();group.update(name=name,type='select',proxies=['REJECT'])
+    # Explicit routing rules can refer to an individual node as well as a
+    # group. Revoked destinations must fail closed instead of leaving invalid
+    # references or silently selecting DIRECT.
+    for index, rule in enumerate(config.get('rules', [])):
+        parts = rule.split(',')
+        target = -2 if parts[-1] == 'no-resolve' else -1
+        if parts[target] in blocked:
+            parts[target] = 'REJECT'
+            config['rules'][index] = ','.join(parts)
     return blocked
 
 

@@ -11,6 +11,40 @@ import snell_delivery
 
 
 class SnellDeliveryTests(unittest.TestCase):
+    def test_explicit_tcp_adds_authenticated_route_beside_legacy_without_quic_dependency(self):
+        from pathlib import Path
+        import tempfile
+        from relay_manager import RelayManager
+        from tests.api.test_relay_manager import FakeAgent, AGENT, ORIGIN, PIN, TOKEN
+        import relay_ingress
+        import relay_privacy
+        agent = FakeAgent()
+        with tempfile.TemporaryDirectory() as name:
+            control = RelayManager(Path(name), ORIGIN, lambda *_: agent)
+            control.save_host({'name': 'Relay', 'agent_url': f'https://{AGENT}:9443', 'token': TOKEN,
+                               'certificate_sha256': PIN, 'expected_revision': '0' * 32})
+            host = control.read()['hosts'][0]
+            control.ensure(host['id'], [[('tcp', 33000)]], 'b' * 32)
+            legacy = control.endpoint(host['id'], 'tcp', 33000)
+            connection = {'id': 'snell', 'component': 'transport-snell', 'credential': {'port': 33000},
+                          'settings': {'relay_host_id': host['id'], 'relay_transport': 'tcp'}}
+            manager.relay_connections.prepare_mihomo(control, [connection], 'c' * 32)
+            endpoint = manager.relay_connections.selected_endpoint(control, connection['settings'], 'tcp', 33000)
+            self.assertNotEqual(endpoint, legacy)
+            self.assertEqual(len(control.read()['routes']), 2)
+            node = {'name': 'Snell', 'type': 'snell', 'server': endpoint[0], 'port': endpoint[1], 'version': 6, 'psk': 'fixture'}
+            text = yaml.safe_dump({'proxies': [node], 'proxy-groups': [{'name': 'VPN', 'type': 'select', 'proxies': ['Snell']}]})
+            with patch('relay_private_transport.active', side_effect=AssertionError('UDP transport must not be used')):
+                text = relay_privacy.protect_subscription(control, text, {'Snell': connection})
+            output = yaml.safe_load(relay_ingress.protect_subscription(control, text, {'Snell': connection}))
+            self.assertEqual(output['proxies'][0]['server'], ORIGIN)
+            self.assertEqual(output['proxies'][1]['type'], 'http')
+            self.assertTrue(output['proxies'][1]['tls'])
+            self.assertFalse(output['proxies'][1]['skip-cert-verify'])
+            before = len(agent.calls)
+            manager.relay_connections.prepare_mihomo(control, [connection], 'd' * 32, previous=[connection])
+            self.assertFalse(any(call[0] in ('PUT', 'DELETE') for call in agent.calls[before:]))
+
     def test_carrier_has_a_stable_transport_name_and_is_absent_from_wildcard_selection(self):
         import routing_policy
         rows = self.connections()

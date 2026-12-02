@@ -3217,6 +3217,8 @@ def get_relays(_: None = Depends(require_token), view: Literal['live', 'inventor
             result.update(targets=[], consumers=[], origin_hosts=[])
             return JSONResponse(result, headers={'Cache-Control': 'no-store'})
         result = control.public()
+        import relay_path_health
+        relay_path_health.annotate(control, result['hosts'])
         relay_update.annotate(sys.modules[__name__], result['hosts'])
         from relay_private_transport import annotate as annotate_private_transport
         annotate_private_transport(control, result['hosts'])
@@ -3275,6 +3277,11 @@ def get_relays(_: None = Depends(require_token), view: Literal['live', 'inventor
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
     except (OSError, ValueError):
         raise HTTPException(status_code=503, detail='Реестр relay недоступен') from None
+
+
+@app.post('/api/network/relays/{host_id}/path-check', status_code=202, dependencies=[Depends(require_mutation_admission)])
+def check_relay_path(host_id: str, _: None = Depends(require_token), operation_id: str | None = Header(default=None, alias='X-Operation-ID'), expected_revision: str | None = Header(default=None, alias='If-Match')):
+    return start_relay_mutation('relay-path-check', {'host_id': host_id, 'expected_revision': expected_revision}, operation_id)
 
 
 @app.get('/api/network/relays/{host_id}/diagnostics/{route_ref}')
@@ -3473,6 +3480,9 @@ def perform_relay_probe(payload):
         if network_probe.plan_seal(after, key) == check['plan_seal'] and remote_current():
             check['state'] = 'ready' if result.get('state') in ('verified', 'ready') else 'failed' if result.get('state') == 'failed' else 'unknown'
             check.update({key: result[key] for key in ('reason', 'verified_bytes', 'range_checks', 'seconds', 'measurement', 'cleanup_state', 'measurement_id') if key in result})
+            if mode == 'media':
+                import relay_path_health
+                relay_path_health.observe(control, host, plan, result)
         else:
             check['reason'] = 'configuration_changed'
     except (OSError, ValueError, HTTPException, relay_manager.AgentAPIError, subprocess.SubprocessError):

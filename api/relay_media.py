@@ -54,8 +54,13 @@ def mihomo_plan(api, route, host, consumer_id, *, allow_disposable=False, select
     helpers = [node for node in nodes if str(node.get('name', '')).startswith('__312_transport_tcp_')]
     clients = [node for node in nodes if node not in helpers]
     if select_client is None:
-        if len(clients) != len(own): raise ProbeUnavailable('Экспорт неоднозначен или профиль изменился')
-        node = copy.deepcopy(clients[next(index for index, item in enumerate(own) if item['id'] == connection['id'])])
+        if any('x-nodera-connection-id' in node for node in clients):
+            selected = [node for node in clients if node.get('x-nodera-connection-id') == connection['id']]
+            if len(selected) != 1: raise ProbeUnavailable('Проверяемое подключение отсутствует или неоднозначно в экспорте')
+            node = copy.deepcopy(selected[0])
+        else:
+            if len(clients) != len(own): raise ProbeUnavailable('Экспорт неоднозначен или профиль изменился')
+            node = copy.deepcopy(clients[next(index for index, item in enumerate(own) if item['id'] == connection['id'])])
     else:
         selected = [node for node in clients if select_client(node)]
         if len(selected) != 1: raise ProbeUnavailable('Экспорт не содержит однозначного клиента проверяемого маршрута')
@@ -63,7 +68,7 @@ def mihomo_plan(api, route, host, consumer_id, *, allow_disposable=False, select
     transport = 'udp' if node.get('type') in ('tuic', 'hysteria2', 'wireguard') else 'tcp'
     allowed = api.relay_control().addresses(host)
     endpoints = set(allowed['ipv4'] + allowed['ipv6'] + allowed['domains'] + [host.get('client_address', '')])
-    types = ('vless', 'vmess', 'trojan', 'tuic', 'hysteria2', 'wireguard') if allow_disposable else ('vless', 'vmess', 'trojan', 'tuic', 'hysteria2')
+    types = ('vless', 'vmess', 'trojan', 'snell', 'tuic', 'hysteria2', 'wireguard') if allow_disposable else ('vless', 'vmess', 'trojan', 'snell', 'tuic', 'hysteria2')
     address, port = node.get('server'), node.get('port')
     if route.get('auth'):
         import relay_ingress

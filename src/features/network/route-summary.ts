@@ -50,6 +50,7 @@ export function relayRouteSummary(host: RelayHost, failed = false, pending = fal
   if (host.enabled === false) return { ...base, state: "disabled", label: "Отключён", detail: "Адрес и маршруты сохранены. Передача данных отключена." };
   if (reading && host.state !== "connected") return { ...base, state: "pending", label: "Проверяем", detail: "Проверяем соединение с агентом и состояние его портов." };
   if (host.error) return { ...base, state: "error", label: "Ошибка Relay", detail: `${host.name}: ${host.error}` };
+  if (host.path_health?.state === "suspected_filtering") return { ...base, state: "error", label: "Блокировки ТСПУ", detail: "Повторно обнаружены признаки сетевой фильтрации: передача TCP останавливается, UDP теряется между Relay и VPS. Причастность ТСПУ не подтверждена. Смотрите время и адрес проверки." };
   if (host.profile_failures) return { ...base, state: "error", label: "Ошибка пересылки", detail: `Не удалось настроить Relay для профилей: ${host.profile_failures}. Раскройте адрес, чтобы повторить настройку.` };
   if (failed || host.state !== "connected") return { ...base, state: "unknown", label: "Нет данных", detail: "Доступность агента и портов не подтверждена. Число перенаправлений — из сохранённых настроек." };
   if (host.routes.some(route => route.check?.cleanup_state === "failed" || route.device_test?.cleanup_state === "failed")) return { ...base, state: "error", label: "Ошибка очистки теста", detail: "Не удалось подтвердить удаление всех временных ресурсов. Раскройте адрес для сведений." };

@@ -9,6 +9,14 @@ const connection = { api_version: 1, agent_url: 'https://85.209.155.229:9443', t
 const host = { id: 'b'.repeat(32), name: 'Relay', agent_url: connection.agent_url, certificate_sha256: connection.certificate_sha256, api_version: 1, token_configured: true, state: 'connected', version: '1.0.0', agent_revision: 0, foreign_routes: 0, routes: [] };
 const status = { revision: 'c'.repeat(32), hosts: [host], pending: false, origin_ip: '195.14.118.112', origin_hosts: ['195.14.118.112'], targets: [{ transport: 'tcp', port: 443 }] };
 
+test('filtering evidence is validated independently of API reachability', () => {
+  const health = {state:'suspected_filtering',address:'1.1.1.1',checked_at:100,samples:2,attribution:'unconfirmed'};
+  const value = {...status,hosts:[{...host,path_health:health}]};
+  assert.equal(relaySnapshot(value).hosts[0].path_health.state,'suspected_filtering');
+  assert.throws(()=>relaySnapshot({...value,hosts:[{...host,path_health:{...health,checked_at:NaN}}]}));
+  assert.throws(()=>relaySnapshot({...value,hosts:[{...host,path_health:{...health,attribution:'confirmed'}}]}));
+});
+
 test('disabled data plane and exact activation recovery preserve the host contract', () => {
   const route = {id:'pro-'+'d'.repeat(32),host_id:host.id,transport:'tcp',listen_port:20001,target_ip:status.origin_ip,target_port:443,state:'disabled',sessions:0,target_verified:false};
   const disabled = {...status,hosts:[{...host,enabled:false,routes:[route]}]};

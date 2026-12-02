@@ -93,7 +93,7 @@ class RelayMediaTests(unittest.TestCase):
             binary = Path(folder)/'core'; binary.touch()
             with patch.object(relay_test_runner, 'transfer', side_effect=TimeoutError), patch.object(relay_media.subprocess, 'Popen', return_value=process), patch.object(relay_media.socket, 'create_connection', return_value=unittest.mock.MagicMock()):
                 result = relay_media.execute(self.plan(), str(binary))
-            self.assertEqual(result, {'state': 'failed', 'reason': 'timeout'})
+                self.assertEqual(result, {'state': 'failed', 'reason': 'timeout', 'received_bytes': 0})
             process.terminate.assert_called_once()
 
     def plan(self, engine='mihomo'):

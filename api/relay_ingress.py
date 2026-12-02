@@ -84,7 +84,7 @@ def bind_controller(client, status, origin, *, required=False):
         raise OperationConflict('Agent не подтвердил ограничение управляющего доступа')
 
 
-def protect_subscription(control, text, selections):
+def protect_subscription(control, text, selections, *, unavailable=None):
     import yaml
     from relay_connections import host_id
     registry = control.read()
@@ -92,6 +92,7 @@ def protect_subscription(control, text, selections):
     if not protected: return text
     config = yaml.safe_load(text)
     helpers = {}
+    blocked = set()
     for index, node in enumerate(config.get('proxies', [])):
         # TCP and UDP listeners have independent port namespaces. A UDP-only
         # proxy must not inherit a TLS CONNECT carrier at the same port.
@@ -106,7 +107,13 @@ def protect_subscription(control, text, selections):
         if not route: continue
         if node.get('dialer-proxy'): raise ValueError('Защищённый TCP Relay требует отдельный транспорт подключения')
         host = control.host(registry, selected)
-        value = credential(control, route)
+        try:
+            value = credential(control, route)
+        except (OSError, ValueError, OperationConflict):
+            if unavailable is None:
+                raise
+            blocked.add(node['name'])
+            continue
         name = '__312_transport_tcp_'+value['credential_id']
         helper = {'name': name, 'type': 'http', 'server': node['server'], 'port': route['listen_port'],
                   'username': value['username'], 'password': value['password'], 'tls': True,
@@ -119,4 +126,7 @@ def protect_subscription(control, text, selections):
     if any(node.get('name') in helpers for node in config.get('proxies', [])+config.get('proxy-groups', [])):
         raise ValueError('Имя транспорта защищённого Relay занято')
     config['proxies'].extend(helpers.values())
+    if blocked:
+        from relay_privacy import omit_unavailable_nodes
+        unavailable.update(omit_unavailable_nodes(config, blocked))
     return yaml.safe_dump(config, allow_unicode=True, sort_keys=False)

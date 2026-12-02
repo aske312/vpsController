@@ -72,6 +72,10 @@ def selected_endpoint(control, settings, transport, port, **kwargs):
         control.endpoint(host_id(settings), 'tcp', 80)
         return domain, 443
     if settings.get('relay_address'):kwargs['address'] = normalize_address(settings['relay_address'])
+    if settings.get('relay_transport') == 'tcp':
+        if transport != 'tcp':
+            raise ValueError('Выбран TCP-транспорт Relay для UDP-подключения')
+        kwargs['authenticated'] = True
     return control.endpoint(host_id(settings), transport, port, **kwargs)
 
 
@@ -144,9 +148,12 @@ def prepare_mihomo(control, connections, identity, direct_settings=None, previou
                         or connection_groups(old, direct_settings) != groups
                         or any(old.get('settings', {}).get(key, default) != connection.get('settings', {}).get(key, default)
                                for key, default in (('relay_address', ''), ('relay_cdn', False),
-                                                    ('relay_cdn_mode', 'after_cdn'), ('cdn_domain', '')))):
+                                                    ('relay_cdn_mode', 'after_cdn'), ('cdn_domain', ''), ('relay_transport', 'auto')))):
                     raise ValueError('Relay отключён; новые привязки к нему недоступны')
                 # Existing profile settings stay intact; do not republish a listener.
+                continue
+            if connection.get('settings', {}).get('relay_transport') == 'tcp':
+                control.ensure_tcp(selected, groups, identity)
                 continue
             if relay_cdn.before(connection.get('settings', {})):
                 control.ensure_cdn(selected, connection['settings']['cdn_domain'], identity)
