@@ -12,6 +12,26 @@ from application_operation import OperationConflict
 class SecurityTests(unittest.TestCase):
     setUp = fixtures.RelayManagementTests.setUp
 
+    def test_missing_tcp_credentials_omit_only_the_dependent_chain_in_partial_export(self):
+        self.control.ensure_tcp(self.host_id, [[('tcp', 33000)]], 'b' * 32)
+        address, port = self.control.endpoint(self.host_id, 'tcp', 33000, authenticated=True)
+        config = {'proxies': [{'name': 'carrier', 'type': 'vless', 'server': address, 'port': port},
+                              {'name': 'Snell', 'type': 'snell', 'dialer-proxy': 'carrier'},
+                              {'name': 'healthy', 'type': 'trojan', 'server': 'independent.example'}],
+                  'proxy-groups': [{'name': 'VPN', 'type': 'select', 'proxies': ['Snell', 'healthy']}],
+                  'rules': ['MATCH,carrier']}
+        text = yaml.safe_dump(config)
+        selected = {'carrier': {'settings': {'relay_host_id': self.host_id}}}
+        with patch.object(relay_ingress, 'credential', side_effect=OperationConflict('missing')):
+            with self.assertRaises(OperationConflict):
+                relay_ingress.protect_subscription(self.control, text, selected)
+            omitted = set()
+            result = yaml.safe_load(relay_ingress.protect_subscription(self.control, text, selected, unavailable=omitted))
+        self.assertEqual(omitted, {'carrier', 'Snell'})
+        self.assertEqual([node['name'] for node in result['proxies']], ['healthy'])
+        self.assertEqual(result['proxy-groups'][0]['proxies'], ['healthy'])
+        self.assertEqual(result['rules'], ['MATCH,REJECT'])
+
     def test_new_controller_is_bound_and_legacy_registration_is_rejected(self):
         self.assertEqual(self.agent.controller, fixtures.ORIGIN)
         status = self.agent.request('GET', '/v1/status')

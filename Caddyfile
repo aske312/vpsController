@@ -10,11 +10,14 @@
     # Also understood by older release installers: the protected site uses localhost.
     @outsidePanel {
         host localhost
-        not path /s/* /api/mihomo/subscriptions/*
+        not path /s/* /api/mihomo/subscriptions/* /relay-agent/releases/*
         not remote_ip 127.0.0.0/8 ::1/128 {PUBLIC_PANEL_ADDRESS} 10.82.0.0/24 10.83.0.0/24
     }
     respond @outsidePanel 403
     header -X-Powered-By
+    handle /relay-agent/releases/* {
+        reverse_proxy 127.0.0.1:8000
+    }
     handle /s/* {
         reverse_proxy 127.0.0.1:8791
     }
@@ -47,11 +50,14 @@
 http://10.82.0.1, http://10.83.0.1 {
     route {
     @outsideProtectedConnection {
-        not path /s/* /api/mihomo/subscriptions/*
+        not path /s/* /api/mihomo/subscriptions/* /relay-agent/releases/*
         not remote_ip 127.0.0.0/8 ::1/128 {PUBLIC_PANEL_ADDRESS} 10.82.0.0/24 10.83.0.0/24
     }
     respond @outsideProtectedConnection 403
     header -X-Powered-By
+    handle /relay-agent/releases/* {
+        reverse_proxy 127.0.0.1:8000
+    }
     handle /s/* {
         reverse_proxy 127.0.0.1:8791
     }
@@ -81,11 +87,14 @@ http://10.82.0.1, http://10.83.0.1 {
 http://{INTERNAL_PANEL_HOST}, http://{PUBLIC_PANEL_ADDRESS} {
     route {
     @outsideProtectedConnection {
-        not path /s/* /api/mihomo/subscriptions/*
+        not path /s/* /api/mihomo/subscriptions/* /relay-agent/releases/*
         not remote_ip 127.0.0.0/8 ::1/128 {PUBLIC_PANEL_ADDRESS} 10.82.0.0/24 10.83.0.0/24
     }
     respond @outsideProtectedConnection 403
     header -X-Powered-By
+    handle /relay-agent/releases/* {
+        reverse_proxy 127.0.0.1:8000
+    }
     handle /s/* {
         reverse_proxy 127.0.0.1:8791
     }

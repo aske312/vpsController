@@ -286,7 +286,10 @@ class RelayManager:
         target = relay_cdn.edge_ip(existing[0]['target_ip']) if existing else relay_cdn.resolve(domain)
         return self._ensure(host_id, [[('tcp', 443)]], identity, target_ip=target, cdn_domain=domain)
 
-    def _ensure(self, host_id, groups, identity, *, allow_acme=False, target_ip=None, cdn_domain=None):
+    def ensure_tcp(self, host_id, groups, identity):
+        return self._ensure(host_id, groups, identity, authenticated=True)
+
+    def _ensure(self, host_id, groups, identity, *, allow_acme=False, target_ip=None, cdn_domain=None, authenticated=False):
         """Prepare protocol-derived sockets, reusing owned rules and never replaying intent.
 
         Each group needs the same external port (e.g. Shadowsocks TCP + UDP).
@@ -301,6 +304,10 @@ class RelayManager:
         status = status_snapshot(client.request('GET', '/v1/status'))
         if status.get('enabled', True) is False: raise ValueError('Agent отключил передачу данных Relay')
         relay_ingress.bind_controller(client, status, public_ipv4(self.origin))
+        if authenticated:
+            if 'authenticated-tcp-v1' not in status.get('capabilities', []):
+                raise ValueError('Обновите Relay Agent для защищённого TCP-транспорта')
+            relay_ingress.bind_controller(client, status, public_ipv4(self.origin), required=True)
         for group in groups:
             sockets = list(dict.fromkeys((transport, port) for transport, port in group))
             if not sockets or any(transport not in ('tcp', 'udp') or type(port) is not int or not 1 <= port <= 65535 or port in (22, 8000, 9443) or port == 80 and not (allow_acme and transport == 'tcp') for transport, port in sockets):
@@ -308,7 +315,7 @@ class RelayManager:
             registry = self.read()
             remote = route_snapshot(client.request('GET', '/v1/routes'))
             owned = [route for route in registry['routes'] if route['host_id'] == host_id and route.get('cdn_domain') == cdn_domain]
-            if cdn_domain:
+            if cdn_domain or authenticated:
                 # Add a protected listener beside legacy sockets. Previously
                 # delivered clients keep working until their exports refresh.
                 owned = [route for route in owned if route.get('auth')]
@@ -339,7 +346,7 @@ class RelayManager:
                 route_identity = uuid.uuid5(uuid.NAMESPACE_URL, seed).hex
                 self.mutate_route({'host_id': host_id, 'transport': transport, 'target_port': target, 'listen_port': selected,
                                    'expected_revision': registry['revision'], 'agent_revision': remote['revision']}, identity, route_identity=route_identity, allow_acme=allow_acme,
-                                  _cdn_domain=cdn_domain, _target_ip=target_ip if cdn_domain else None)
+                                  _cdn_domain=cdn_domain, _target_ip=target_ip if cdn_domain else None, _authenticated=authenticated)
         return self.read()
 
     def cdn_route(self, host_id, domain):
@@ -354,11 +361,13 @@ class RelayManager:
         host = self.host(self.read(), host_id)
         return normalize_address(address) if address else host.get('client_address') or self.client(host).host, route['listen_port']
 
-    def endpoint(self, host_id, transport, target_port, *, paired=False, address=None):
+    def endpoint(self, host_id, transport, target_port, *, paired=False, address=None, authenticated=False):
         """Resolve a saved binding without a network request during subscription refresh."""
         registry = self.read()
         host = self.host(registry, host_id)
         routes = [route for route in registry['routes'] if route['host_id'] == host_id and route['target_ip'] == self.origin and route['transport'] == transport and route['target_port'] == target_port]
+        if authenticated:
+            routes = [route for route in routes if route.get('auth')]
         if paired:
             routes = [route for route in routes if any(other['host_id'] == host_id and other['target_ip'] == self.origin and other['target_port'] == target_port and other['listen_port'] == route['listen_port'] and other['transport'] != transport for other in registry['routes'])]
         if not routes:
@@ -413,7 +422,7 @@ class RelayManager:
         registry['hosts'] = [item for item in registry['hosts'] if item['id'] != payload['host_id']]
         self.write(registry)
 
-    def mutate_route(self, payload, identity, *, delete=False, route_identity=None, allow_acme=False, _cdn_domain=None, _target_ip=None):
+    def mutate_route(self, payload, identity, *, delete=False, route_identity=None, allow_acme=False, _cdn_domain=None, _target_ip=None, _authenticated=False):
         self.require_clear()
         registry = self.checked(payload['expected_revision'])
         host = self.host(registry, payload['host_id'])
@@ -439,6 +448,14 @@ class RelayManager:
                 status = status_snapshot(client.request('GET', '/v1/status'))
                 if 'authenticated-tcp-v1' not in status.get('capabilities', []):
                     raise ValueError('Обновите Relay Agent для защищённого подключения к CDN')
+                relay_ingress.bind_controller(client, status, public_ipv4(self.origin), required=True)
+                route['auth'] = relay_ingress.provision(self, route)
+            elif _authenticated:
+                if route['transport'] != 'tcp':
+                    raise ValueError('Защищённый TCP-транспорт требует TCP-маршрут')
+                status = status_snapshot(client.request('GET', '/v1/status'))
+                if 'authenticated-tcp-v1' not in status.get('capabilities', []):
+                    raise ValueError('Обновите Relay Agent для защищённого TCP-транспорта')
                 relay_ingress.bind_controller(client, status, public_ipv4(self.origin), required=True)
                 route['auth'] = relay_ingress.provision(self, route)
             if route['target_ip'] == client.host or route['target_port'] in (22, 8000, 9443) or route['target_port'] == 80 and not (allow_acme and route['transport'] == 'tcp'):

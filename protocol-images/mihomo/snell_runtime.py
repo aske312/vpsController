@@ -1,4 +1,4 @@
-"""Managed Snell v6 listeners, one private Mihomo process per credential."""
+"""Managed Snell v4/v6 listeners, one private Mihomo process per credential."""
 import json
 import re
 import secrets
@@ -17,6 +17,10 @@ def identity(value):
 
 def configuration(instance, credential):
     identity(instance)
+    version = credential.get('version', 6)
+    if type(version) not in (str, int) or str(version) not in ('4', '6'):
+        raise ValueError('Unsupported Snell version')
+    version = int(version)
     mode = credential.get('mode', 'default')
     if mode not in ('default', 'unshaped'):
         raise ValueError('Unsupported Snell v6 mode')
@@ -26,11 +30,33 @@ def configuration(instance, credential):
     port = credential.get('port')
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError('Invalid Snell listener port')
-    return {'mode': 'rule', 'log-level': 'warning', 'ipv6': True,
+    outbound = credential.get('server_ip_version', 'dual')
+    if outbound not in ('dual', 'ipv4', 'ipv6', 'ipv4-prefer', 'ipv6-prefer'):
+        raise ValueError('Invalid Snell server IP strategy')
+    udp = credential.get('server_udp', True)
+    if type(udp) is not bool:
+        raise ValueError('Invalid Snell server UDP policy')
+    interval = credential.get('keep_alive_interval', 15)
+    idle = credential.get('keep_alive_idle', 600)
+    if any(type(value) is not int or not 1 <= value <= 3600 for value in (interval, idle)):
+        raise ValueError('Invalid Snell keepalive')
+    dns = credential.get('server_dns', 'system')
+    resolvers = {'cloudflare': 'https://1.1.1.1/dns-query', 'quad9': 'https://9.9.9.9/dns-query'}
+    if dns not in ('system', *resolvers):
+        raise ValueError('Invalid Snell DNS resolver')
+    listener = {'name': instance, 'type': 'snell', 'listen': '::', 'port': port,
+                'version': version, 'psk': psk, 'udp': udp}
+    if version == 6:
+        listener['mode'] = mode
+    result = {'mode': 'rule', 'log-level': 'warning', 'ipv6': outbound != 'ipv4',
+            'keep-alive-interval': interval, 'keep-alive-idle': idle,
             'external-controller-unix': f'/run/vps-control-mihomo-snell/{instance}/controller.sock',
-            'listeners': [{'name': instance, 'type': 'snell', 'listen': '::', 'port': port,
-                           'version': 6, 'mode': mode, 'psk': psk, 'udp': True}],
-            'rules': ['MATCH,DIRECT']}
+            'listeners': [listener],
+            'proxies': [{'name': 'SNELL-EGRESS', 'type': 'direct', 'ip-version': outbound}],
+            'rules': ['MATCH,SNELL-EGRESS']}
+    if dns != 'system':
+        result['dns'] = {'enable': True, 'ipv6': outbound != 'ipv4', 'nameserver': [resolvers[dns]]}
+    return result
 
 
 def add(api, profile_id, connection_id, settings):
@@ -43,7 +69,9 @@ def add(api, profile_id, connection_id, settings):
     try:
         port = api.free_module_port(int(values.get('port_start', 33000)), {'tcp'}, used=used, count=2000, owner=owner)
         credential = {'instance_id': instance, 'port': port, 'password': secrets.token_urlsafe(32),
-                      'version': 6, 'mode': values.get('mode', 'default')}
+                      'version': int(values.get('version', '6')), 'mode': values.get('mode', 'default')}
+        credential.update({key: values[key] for key in ('server_ip_version', 'server_udp', 'server_dns',
+                           'keep_alive_interval', 'keep_alive_idle') if key in values})
         path = api.CONFIG_ROOT / 'snell' / f'{instance}.json'
         api.atomic_json(path, configuration(instance, credential))
         # The native parser validates the exact staged server configuration.
@@ -97,10 +125,12 @@ def render(credential, name, server):
     try: configuration(identity(credential.get('instance_id', 'export')), credential)
     except ValueError as exc: raise HTTPException(422, str(exc)) from None
     q = lambda value: json.dumps(value, ensure_ascii=False)
+    version = int(credential.get('version', 6))
     return [f'  - name: {q(name)}', '    type: snell', f'    server: {q(server)}',
             f"    port: {int(credential['port'])}", f"    psk: {q(credential['password'])}",
-            '    version: 6', f"    mode: {q(credential.get('mode', 'default'))}",
-            '    udp: ' + str(bool(credential.get('udp', True))).lower(),
+            f'    version: {version}',
+            *([f"    mode: {q(credential.get('mode', 'default'))}"] if version == 6 else []),
+            '    udp: ' + str(bool(credential.get('udp', True) and credential.get('server_udp', True))).lower(),
             '    reuse: ' + str(bool(credential.get('reuse', False))).lower()]
 
 

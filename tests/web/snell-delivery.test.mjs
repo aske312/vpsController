@@ -51,3 +51,14 @@ test('Snell Relay map uses the TCP binding even when UDP forwarding is enabled',
     {status:{origin_ip:'8.8.8.8',hosts:[host]}});
   assert.equal(route.relay.port,20020);
 });
+
+test('explicit protected TCP shows its own authenticated listener instead of a legacy port', () => {
+  const legacy={transport:'tcp',target_ip:'8.8.8.8',target_port:33000,listen_port:20020};
+  const host={id:'relay',name:'Relay',agent_url:'https://relay.example',routes:[legacy,{...legacy,listen_port:20021,auth:{type:'tls-connect'}}]};
+  const route=profileConnectionRoute({...snell,settings:{relay_host_id:'relay',relay_transport:'tcp'}},
+    {status:{origin_ip:'8.8.8.8',hosts:[host]}});
+  assert.equal(route.relay.port,20021);
+  const missing=profileConnectionRoute({...snell,settings:{relay_host_id:'relay',relay_transport:'tcp'}},
+    {status:{origin_ip:'8.8.8.8',hosts:[{...host,routes:[legacy]}]}});
+  assert.equal(missing.relay.port,undefined);
+});

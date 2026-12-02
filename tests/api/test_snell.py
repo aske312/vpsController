@@ -22,6 +22,26 @@ import snell_runtime as snell
 
 
 class SnellTests(unittest.TestCase):
+    def test_server_controls_are_native_and_do_not_leak_into_client_options(self):
+        for version in (4, 6):
+            credential = self.credential(version=version, server_ip_version='ipv4', server_udp=False,
+                                         server_dns='quad9', keep_alive_interval=20, keep_alive_idle=120)
+            config = snell.configuration('profile-phone', credential)
+            self.assertEqual(config['listeners'][0]['version'], version)
+            self.assertEqual('mode' in config['listeners'][0], version == 6)
+            self.assertFalse(config['listeners'][0]['udp'])
+            self.assertFalse(config['ipv6'])
+            self.assertEqual(config['proxies'][0]['ip-version'], 'ipv4')
+            self.assertEqual(config['dns']['nameserver'], ['https://9.9.9.9/dns-query'])
+            node = yaml.safe_load('proxies:\n' + '\n'.join(snell.render(credential, 'Snell', 'vpn.example')))['proxies'][0]
+            self.assertFalse(node['udp'])
+            self.assertEqual(node['version'], version)
+            self.assertNotIn('server_dns', node)
+        for changes in ({'version': True}, {'version': 5}, {'server_ip_version': 'invalid'},
+                        {'keep_alive_idle': 0}, {'server_udp': 'yes'}, {'server_dns': 'http://untrusted'}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                snell.configuration('profile-phone', self.credential(**changes))
+
     def test_tcp_echo_preserves_multiple_writes_on_one_connection(self):
         server = self.enterContext(socketserver.ThreadingTCPServer(('127.0.0.1', 0), Echo))
         threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True).start()
@@ -200,6 +220,9 @@ def exact(channel, count):
 
 @unittest.skipUnless(os.getenv('PRIVACY_MIHOMO_BIN'), 'Requires native Mihomo 1.19.34+')
 class SnellNativeTests(unittest.TestCase):
+    def test_v4_uses_the_same_managed_lifecycle_and_forwards_tcp_udp(self):
+        self.forward('default', version=4)
+
     def test_snell_tcp_and_udp_inside_vless_tls_websocket_transport(self):
         self.forward('default', carrier=True)
 
@@ -208,14 +231,15 @@ class SnellNativeTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.forward(mode)
 
-    def forward(self, mode, carrier=False):
+    def forward(self, mode, carrier=False, version=6):
         tcp = self.enterContext(socketserver.ThreadingTCPServer(('127.0.0.1', 0), Echo))
         udp = self.enterContext(socketserver.ThreadingUDPServer(('127.0.0.1', 0), UdpEcho))
         for server in (tcp, udp):
             threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .05}, daemon=True).start()
             self.addCleanup(server.shutdown)
         port, mixed = free_port(), free_port(udp=True)
-        credential = {'instance_id': 'native-test', 'port': port, 'password': 'native-snell-v6-test-key', 'mode': mode}
+        credential = {'instance_id': 'native-test', 'port': port, 'password': 'native-snell-v6-test-key', 'mode': mode,
+                      'version': version, 'server_ip_version': 'ipv4', 'keep_alive_interval': 20, 'keep_alive_idle': 120}
         config = snell.configuration('native-test', credential)
         # Only the controller's filesystem path differs outside Linux/systemd.
         config.pop('external-controller-unix')

@@ -77,6 +77,7 @@ import relay_device_test
 import relay_test_peer
 import relay_measurement
 import relay_update
+import relay_release_delivery
 import relay_test_runner
 import relay_connections
 import relay_client_creation
@@ -141,6 +142,7 @@ async def lifespan(_: FastAPI):
     global metrics_monitor
     migration_task = None
     relay_recovery_task = None
+    relay_delivery_task = None
     component_health_task = None
     owner_alert_task = None
     access_notice_task = None
@@ -152,6 +154,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(assistant_privacy.migrate, DATA_DIR)
         migration_task = asyncio.create_task(migrate_legacy_components())
         relay_recovery_task = asyncio.create_task(recover_relay_tests())
+        relay_delivery_task = asyncio.create_task(relay_release_delivery.monitor(sys.modules[__name__]))
         metrics_monitor = MetricsMonitor(metrics_history_store, collect_system_resources)
         metrics_monitor.start()
         component_health_task = asyncio.create_task(component_checks.monitor(sys.modules[__name__]))
@@ -163,6 +166,10 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        if relay_delivery_task is not None:
+            relay_delivery_task.cancel()
+            try: await relay_delivery_task
+            except asyncio.CancelledError: pass
         if support_task is not None:
             support_task.cancel()
             try: await support_task
@@ -3150,6 +3157,30 @@ def relay_control():
     return relay_manager.RelayManager(DATA_DIR, PUBLIC_IPV4)
 
 
+@app.get('/relay-agent/releases/{channel}/{filename}')
+def relay_release_package(channel: str, filename: str, request: Request):
+    api = sys.modules[__name__]
+    # Authenticate before package lookup. No cookies, panel sessions or query tokens.
+    if not relay_release_delivery.authenticate(api, request.headers.get('x-relay-id'), request.headers.get('authorization')):
+        raise HTTPException(status_code=401, detail='Unauthorized')
+    if channel not in ('stable', 'test'):
+        raise HTTPException(status_code=404, detail='Not found')
+    value = relay_release_delivery.cached(api, channel)
+    if not value:
+        raise HTTPException(status_code=503, detail='Verified Agent package unavailable')
+    directory = relay_release_delivery.location(api, channel)
+    headers = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}
+    if filename == 'metadata':
+        from fastapi.responses import Response
+        raw = (directory/'metadata.json').read_bytes()
+        relay_release_delivery.signed_metadata(json.loads(raw), channel)
+        return Response(raw, media_type='application/json', headers=headers)
+    if not re.fullmatch(r'[0-9a-f]{64}\.tar\.gz', filename) or not (directory/filename).is_file():
+        raise HTTPException(status_code=404, detail='Not found')
+    from fastapi.responses import FileResponse
+    return FileResponse(directory/filename, media_type='application/gzip', headers=headers)
+
+
 def relay_origin_hosts():
     hosts = [value for value in (PUBLIC_IPV4, PUBLIC_DOMAIN, PUBLIC_ENDPOINT) if value]
     hosts.extend(row['address'] for row in server_addresses.inventory(DATA_DIR, (PUBLIC_IPV4, PUBLIC_IPV6, PUBLIC_IP))['items'])
@@ -3217,6 +3248,8 @@ def get_relays(_: None = Depends(require_token), view: Literal['live', 'inventor
             result.update(targets=[], consumers=[], origin_hosts=[])
             return JSONResponse(result, headers={'Cache-Control': 'no-store'})
         result = control.public()
+        import relay_path_health
+        relay_path_health.annotate(control, result['hosts'])
         relay_update.annotate(sys.modules[__name__], result['hosts'])
         from relay_private_transport import annotate as annotate_private_transport
         annotate_private_transport(control, result['hosts'])
@@ -3275,6 +3308,11 @@ def get_relays(_: None = Depends(require_token), view: Literal['live', 'inventor
         return JSONResponse(result, headers={'Cache-Control': 'no-store'})
     except (OSError, ValueError):
         raise HTTPException(status_code=503, detail='Реестр relay недоступен') from None
+
+
+@app.post('/api/network/relays/{host_id}/path-check', status_code=202, dependencies=[Depends(require_mutation_admission)])
+def check_relay_path(host_id: str, _: None = Depends(require_token), operation_id: str | None = Header(default=None, alias='X-Operation-ID'), expected_revision: str | None = Header(default=None, alias='If-Match')):
+    return start_relay_mutation('relay-path-check', {'host_id': host_id, 'expected_revision': expected_revision}, operation_id)
 
 
 @app.get('/api/network/relays/{host_id}/diagnostics/{route_ref}')
@@ -3473,6 +3511,9 @@ def perform_relay_probe(payload):
         if network_probe.plan_seal(after, key) == check['plan_seal'] and remote_current():
             check['state'] = 'ready' if result.get('state') in ('verified', 'ready') else 'failed' if result.get('state') == 'failed' else 'unknown'
             check.update({key: result[key] for key in ('reason', 'verified_bytes', 'range_checks', 'seconds', 'measurement', 'cleanup_state', 'measurement_id') if key in result})
+            if mode == 'media':
+                import relay_path_health
+                relay_path_health.observe(control, host, plan, result)
         else:
             check['reason'] = 'configuration_changed'
     except (OSError, ValueError, HTTPException, relay_manager.AgentAPIError, subprocess.SubprocessError):

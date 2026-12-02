@@ -42,7 +42,9 @@ def transfer(port, path, *, byte_range=None):
         command += ['--range', f'{byte_range[0]}-{byte_range[1]}']
     result = subprocess.run([*command, MEDIA_URL], capture_output=True, timeout=30)
     if result.returncode:
-        raise TimeoutError() if result.returncode == 28 else OSError('Media transport failed')
+        error = TimeoutError() if result.returncode == 28 else OSError('Media transport failed')
+        error.received_bytes = min(path.stat().st_size, MEDIA_SIZE) if path.is_file() else 0
+        raise error
     return path.read_bytes()
 
 
@@ -180,8 +182,8 @@ def execute(plan, binary, *, work_root=None):
                     return {'state': 'failed', 'reason': 'range_mismatch'}
             return {'state': 'ready', 'reason': 'media_verified', 'verified_bytes': len(body), 'range_checks': 3,
                     'seconds': round(time.monotonic() - started, 2)}
-    except (TimeoutError, subprocess.TimeoutExpired):
-        return {'state': 'failed', 'reason': 'timeout'}
+    except (TimeoutError, subprocess.TimeoutExpired) as exc:
+        return {'state': 'failed', 'reason': 'timeout', 'received_bytes': getattr(exc, 'received_bytes', 0)}
     except (OSError, ValueError, subprocess.SubprocessError):
         return {'state': 'failed' if process else 'unknown', 'reason': 'transport_error' if process else 'client_unavailable'}
 

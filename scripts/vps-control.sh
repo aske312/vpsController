@@ -845,7 +845,10 @@ PY
 # administrative API is exposed on this host while VPN-only mode is active.
 ${domain} {
     route {
-    @outsideProtectedConnection not remote_ip 127.0.0.0/8 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 $(python3 "${cdn_policy}" networks)
+    @outsideProtectedConnection {
+        not path /relay-agent/releases/*
+        not remote_ip 127.0.0.0/8 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 $(python3 "${cdn_policy}" networks)
+    }
     respond @outsideProtectedConnection 403
     header {
         -Server
@@ -853,6 +856,9 @@ ${domain} {
     }
     handle /s/* {
         reverse_proxy 127.0.0.1:8791
+    }
+    handle /relay-agent/releases/* {
+        reverse_proxy 127.0.0.1:8000
     }
     handle /api/mihomo/subscriptions/* {
         reverse_proxy 127.0.0.1:8791
@@ -2729,6 +2735,7 @@ PY
   fi
   export APP_VERSION BUILD_COMMIT RELEASE_CHANNEL
   export NEXT_PUBLIC_APP_VERSION="${APP_VERSION}"
+  export NEXT_PUBLIC_RELEASE_VERSION="${APP_VERSION}"
   export NEXT_PUBLIC_BUILD_COMMIT="${BUILD_COMMIT}"
   export NEXT_PUBLIC_RELEASE_CHANNEL="${RELEASE_CHANNEL}"
   if [[ ! -r "${INSTALL_CONFIG}" ]]; then
@@ -2930,6 +2937,10 @@ install_prebuilt_release() {
   [[ "${release_channel}" == "${expected_channel}" ]] || { rm -rf -- "${stage_root}"; die "ожидался канал ${expected_channel}, получен ${release_channel:-unknown}."; }
   [[ "${release_architecture}" == "$(system_architecture)" ]] || { rm -rf -- "${stage_root}"; die "архив предназначен для другой архитектуры."; }
   [[ "${release_commit}" =~ ^[0-9a-f]{40}$ ]] || { rm -rf -- "${stage_root}"; die "архив не содержит полный commit SHA."; }
+  if [[ -f "${payload}/api/release_metadata.py" ]]; then
+    python3 "${payload}/api/release_metadata.py" "${payload}" --channel "${expected_channel}" --architecture "$(system_architecture)" \
+      || { rm -rf -- "${stage_root}"; die "версия и метаданные подготовленного релиза не согласованы."; }
+  fi
   ensure_product_identity || { rm -rf -- "${stage_root}"; die "идентичность установленной редакции не прошла проверку."; }
   [[ -x "${payload}/node_modules/.bin/vinext" && -f "${payload}/dist/server/index.js" && -f "${payload}/api/main.py" ]] \
     || { rm -rf -- "${stage_root}"; die "в архиве отсутствует готовая web/API-сборка."; }

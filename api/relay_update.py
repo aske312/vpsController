@@ -10,6 +10,7 @@ from urllib.request import Request, urlopen
 from application_operation import atomic_json
 from relay_manager import status_snapshot
 from relay_client import AgentAPIError
+import relay_release_delivery
 
 RELEASE = 'https://api.github.com/repos/aske312/vpsController/releases/tags/agent-latest'
 PREFIX = 'https://github.com/aske312/vpsController/releases/download/agent-latest/'
@@ -69,15 +70,18 @@ def missing_request(api, host_id, identity):
 
 
 def annotate(api, hosts):
-    release = latest() if any(host.get('enabled', True) for host in hosts) else None
+    release = latest() if any(host.get('enabled', True) and 'panel-update-source-v1' not in host.get('capabilities', []) for host in hosts) else None
     for host in hosts:
         if host.get('enabled', True) is False:
             continue
         available = {'state': 'unknown'}
-        if release and host.get('state') == 'connected':
+        offered = release
+        if 'panel-update-source-v1' in host.get('capabilities', []):
+            offered = relay_release_delivery.latest(api, host.get('updates', {}).get('channel', 'stable'))
+        if offered and host.get('state') == 'connected':
             try:
-                installed, published = version(host['version']), version(release['version'])
-                available = {**release, 'state': 'outdated' if installed < published else 'current' if installed == published else 'newer'}
+                installed, published = version(host['version']), version(offered['version'])
+                available = {**offered, 'state': 'outdated' if installed < published else 'current' if installed == published else 'newer'}
             except (ValueError, KeyError): pass
         host['agent_release'] = available
         saved = path(api, host['id'])
@@ -118,7 +122,9 @@ def perform(api, payload, identity):
     status = status_snapshot(client.request('GET', '/v1/status'))
     if 'manual-update-v1' not in status.get('capabilities', []):
         raise ValueError('Для команды обновления нужен Agent 1.4 или новее; сначала обновите Agent штатным способом')
-    release = latest(force=True)
+    private = 'panel-update-source-v1' in status.get('capabilities', [])
+    release = (relay_release_delivery.latest(api, status.get('updates', {}).get('channel', 'stable'))
+               if private else latest(force=True))
     if not release or any(payload[key] != release[key] for key in ('version', 'digest')):
         raise ValueError('Доступный релиз изменился или не подтверждён. Обновите сведения')
     if version(status['version']) >= version(release['version']): raise ValueError('Agent уже не устарел')
@@ -128,6 +134,8 @@ def perform(api, payload, identity):
             if value.get('host_id') == host['id'] and value.get('state') in ('preparing', 'awaiting_client', 'processing') and value.get('expires_at', 0) > time.time():
                 raise ValueError('Завершите клиентский тест перед обновлением Agent')
         except OSError: continue
+    if private:
+        relay_release_delivery.configure(api, host, client)
     intent = {**release, 'id': command_id, 'state': 'sending', 'requested_at': time.time()}
     atomic_json(saved, intent)
     try:

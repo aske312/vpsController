@@ -9,8 +9,13 @@ RULES = set(CAPABILITIES["mihomo"]["rules"])
 
 
 def snell_v6_supported(core_version):
+    return snell_supported(core_version, 6)
+
+
+def snell_supported(core_version, snell_version):
     version = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)(?:[+.-][0-9A-Za-z.-]+)?', core_version or '')
-    return version is not None and tuple(map(int, version.groups())) >= (1, 19, 34)
+    minimum = {'4': (1, 19, 26), '6': (1, 19, 34)}.get(str(snell_version))
+    return minimum is not None and version is not None and tuple(map(int, version.groups())) >= minimum
 
 
 def device_capabilities(os=None):

@@ -67,6 +67,9 @@ def updates(value):
     if not isinstance(value, dict) or type(value.get('enabled')) is not bool or value.get('interval_hours') != 24 or value.get('state') not in ('unchecked', 'current', 'updated', 'disabled', 'failed', 'unknown'):
         raise ValueError('Invalid Agent update status')
     result = {key: value[key] for key in ('enabled', 'interval_hours', 'state')}
+    if 'channel' in value:
+        if value['channel'] not in ('stable', 'test'): raise ValueError('Некорректный канал обновлений Agent')
+        result['channel'] = value['channel']
     import re
     for key, pattern in (('checked_at', r'\d{4}-\d\d-\d\dT[0-9:.+Z-]{8,35}'), ('version', r'\d+\.\d+\.\d+')):
         if key in value:

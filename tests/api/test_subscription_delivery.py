@@ -13,6 +13,37 @@ from relay_private_transport import RelayNotVerified
 
 
 class SubscriptionDeliveryTests(unittest.TestCase):
+    def test_real_partial_renderer_is_shared_by_admin_and_public_delivery(self):
+        from copy import deepcopy
+        from pathlib import Path
+        from relay_manager import RelayManager
+        from tests.api.test_relay_manager import FakeAgent, AGENT, ORIGIN, PIN, TOKEN
+        import yaml
+        agent = FakeAgent()
+        control = RelayManager(Path(manager.DATA_ROOT).parent, ORIGIN, lambda *_: agent)
+        control.save_host({'name': 'Relay', 'agent_url': f'https://{AGENT}:9443', 'token': TOKEN,
+                           'certificate_sha256': PIN, 'expected_revision': '0' * 32})
+        host = control.read()['hosts'][0]
+        blocked = deepcopy(self.store[0]['connections'][0])
+        blocked.update(id='blocked', settings={'relay_host_id': host['id']})
+        control.ensure(host['id'], [[('tcp', blocked['credential']['port']), ('udp', blocked['credential']['port'])]], 'b' * 32)
+        self.store[0]['connections'].append(blocked)
+        before = deepcopy(self.store[0]['connections'])
+        with patch.object(manager, 'relay_connection_control', return_value=control), \
+             patch('relay_private_transport.active', side_effect=RelayNotVerified('unverified')):
+            admin = manager.profile_config('profile', 'common', 'mihomo')
+            public = self.fetch('Mihomo/1.19', hwid=None)
+            for response in (admin, public):
+                nodes = yaml.safe_load(response.body)['proxies']
+                self.assertEqual(len(nodes), 1)
+                self.assertNotEqual(nodes[0]['x-nodera-connection-id'], 'blocked')
+                self.assertEqual(response.headers['X-Subscription-Warning'], 'relay_not_verified')
+            self.store[0]['connections'] = [blocked]
+            with self.assertRaises(HTTPException) as error:
+                manager.profile_config('profile', 'common', 'mihomo')
+            self.assertEqual(error.exception.status_code, 503)
+        self.assertEqual(before[-1], blocked)
+
     fetch = fixtures.SubscriptionFormatTests.fetch
 
     def setUp(self):
@@ -99,7 +130,7 @@ class SubscriptionDeliveryTests(unittest.TestCase):
             manager.record_subscription_delivery('profile', 'phone')
         self.assertEqual(file.read_bytes(), damaged)
 
-    def test_unverified_route_retries_read_only_render_and_signs_the_partial_body(self):
+    def test_unverified_route_uses_partial_render_and_signs_the_partial_body(self):
         original=json.dumps(manager.normalize_profile(self.store[0])['connections'],sort_keys=True)
         body='proxies:\n  - {name: Germany, type: tuic, server: 192.0.2.5, port: 443}\n'
         def render(profile,device,**options):
@@ -114,7 +145,7 @@ class SubscriptionDeliveryTests(unittest.TestCase):
             self.assertEqual(response.headers['X-Subscription-Warning'],'relay_not_verified')
             self.assertEqual(response.headers['X-Subscription-Omitted-Nodes'],'1')
             self.assertEqual(sign.call_args.args[1],body.encode())
-            self.assertEqual(export.call_count,2)
+            self.assertEqual(export.call_count,1)
             self.assertNotIn('private-debug-secret',response.text)
         self.assertEqual(json.dumps(self.store[0]['connections'],sort_keys=True),original)
 

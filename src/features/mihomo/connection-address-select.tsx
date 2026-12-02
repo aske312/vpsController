@@ -42,7 +42,7 @@ export function MihomoConnectionAddress({ connection, connections = [], inventor
   const carrierId = snell ? String(settings.carrier_connection_id || "") : "";
   const carriers = snellCarriers(connection, connections);
   const delivery = snell && <label className="mihomoConnectionEndpoint"><span>Доставка Snell</span><select aria-label="Доставка Snell" value={carrierId} disabled={locked} onChange={event => onChange({ ...settings,
-    carrier_connection_id: event.target.value, relay_host_id: "", relay_address: "", route_mode: "direct", cdn_enabled: false, relay_cdn: false, cdn_domain: "", tls_domain: "" })}>
+    carrier_connection_id: event.target.value, relay_transport: "auto", relay_host_id: "", relay_address: "", route_mode: "direct", cdn_enabled: false, relay_cdn: false, cdn_domain: "", tls_domain: "" })}>
     <option value="">Напрямую или через Relay</option>
     {carrierId && !carriers.some(item => item.id === carrierId) && <option value={carrierId} disabled>Внешний канал недоступен · привязка сохранена</option>}
     {carriers.map(item => <option key={item.id} value={item.id}>{item.name} · Xray {String(item.settings.route_mode).toUpperCase()}</option>)}
@@ -113,7 +113,7 @@ export function MihomoConnectionAddress({ connection, connections = [], inventor
     {savedOnly && <NotificationNotice id={`mihomo:saved-route:${connection.id}`} title="Адрес подключения" state="info" message="Сохранённый маршрут оставлен без изменений. Для нового назначения выберите доступный адрес." />}
     {modes.tls && webTransports.length > 0 && !tlsServices.length && !originTls && <small>Для отдельного TLS-сервиса сначала добавьте TLS-домен основного VPS в Сеть → ROUTES.</small>}
     {canRelay && inventory.failed && <NotificationNotice id="relay:inventory" title="Адреса Relay" message="Список Relay временно недоступен. Сохранённый адрес оставлен без изменений." />}
-    {snell && <small>Snell v6 передаёт TCP и UDP внутри TCP. Для Relay нужен TCP-маршрут. Обычный HTTP-CDN напрямую не поддерживается: добавьте Xray TLS/CDN-подключение этого устройства и выберите его в «Доставка Snell». Требуется Mihomo 1.19.34 или новее.</small>}
+    {snell && <small>Snell v4/v6 передаёт TCP и UDP внутри TCP. Для независимого от QUIC/UDP пути выберите «Защищённый TCP» в настройке «Транспорт Relay». Автоматический режим может использовать Hysteria2. Для HTTP-CDN выберите внешний Xray TLS/CDN-канал. Версия v6 требует Mihomo 1.19.34 или новее. Изменение версии, режима или серверного выхода пересоздаёт подключение: после сохранения обновите подписку.</small>}
     {connections.some(item => item.settings.carrier_connection_id === connection.id) && <small>Это внешний канал доставки Snell. Он исключён из общего автовыбора, чтобы соединение проходило через Snell.</small>}
   </div>;
 }

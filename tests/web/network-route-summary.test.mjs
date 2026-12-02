@@ -16,6 +16,14 @@ const domain = { value: "edge.example.com", role: "CDN endpoint", source: "setti
 const check = { kind: "cdn", domain: domain.value, status: "ready", ready: true, verification: "end_to_end", message: "ok", binding_id: "binding", check_id: "nonce", desired_revision: 2, checked_revision: 2, checked_at: "2026-10-18T00:00:00Z" };
 const host = { state: "connected", routes: [{ transport: "tcp", state: "listening" }] };
 
+test("repeated filtering symptoms have a distinct status without asserting TSPU attribution", () => {
+  const flagged = { ...host, path_health: { state: "suspected_filtering", address: "1.1.1.1", checked_at: 100, samples: 2, attribution: "unconfirmed" } };
+  assert.equal(relayRouteSummary(flagged).label, "Блокировки ТСПУ");
+  assert.match(relayRouteSummary(flagged).detail, /не подтверждена/);
+  assert.equal(relayRouteSummary({ ...flagged, enabled: false }).state, "disabled");
+  assert.notEqual(relayRouteSummary({ ...flagged, path_health: { ...flagged.path_health, state: "unconfirmed" } }).label, "Блокировки ТСПУ");
+});
+
 test("DNS and agent contact never imply a verified connection", () => {
   assert.equal(domainRouteSummary({ ...domain, role: "panel", endpoint_kind: undefined }, []).state, "dns");
   assert.equal(domainRouteSummary({ ...domain, resolved: [], route: "unresolved" }, []).state, "error");

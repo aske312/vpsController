@@ -42,7 +42,7 @@ from client_labels import connection_label
 from profile_modes import connection_mode, service_ids, service_rules
 from client_subscription import CLIENT_HINTS, import_page
 import client_compatibility
-from client_capabilities import FEATURES, RULES, compatible_routing, compatible_connections, connection_supported, device_capabilities, snell_v6_supported
+from client_capabilities import FEATURES, RULES, compatible_routing, compatible_connections, connection_supported, device_capabilities, snell_v6_supported, snell_supported
 from dns_routing import mihomo_route_dns, validate_route_dns
 from routing_presets import AD_RULES, QUIC_DEFAULT_RULES, QUIC_AVAILABLE_RULES, SECURITY_PROVIDERS, SERVICE_RULES, RU_DIRECT_RULES, quic_domains, quic_rule
 import routing_policy
@@ -4965,7 +4965,7 @@ def client_connection_keys(component: str) -> set[str]:
         "transport-reality": {"fingerprint"},
         "transport-hysteria2": {"up_mbps", "down_mbps", "sni", "skip_cert_verify"},
         "transport-tuic": {"congestion_control", "heartbeat", "udp_relay_mode", "sni", "skip_cert_verify", "zero_rtt"},
-        "transport-snell": {"udp", "reuse", "carrier_connection_id"},
+        "transport-snell": {"udp", "reuse", "carrier_connection_id", "relay_transport"},
     }.get(component, set())
 
 
@@ -5080,6 +5080,14 @@ def with_relay_labels(connections, *, unavailable=None):
             settings = {key: value for key, value in settings.items()
                         if key not in {'relay_host_id', 'relay_address', 'relay_cdn', 'relay_cdn_mode'}}
         result.append({**item, 'settings': settings, '_relay_name': names.get(selected, '')})
+    if unavailable is not None:
+        while True:
+            dependent = {item['id'] for item in result if item.get('id')
+                         and item.get('settings', {}).get('carrier_connection_id') in unavailable}
+            if not dependent:
+                break
+            unavailable.update(dependent)
+            result = [item for item in result if item.get('id') not in dependent]
     return result
 
 
@@ -5420,11 +5428,17 @@ def render_profile(item: dict[str, Any], device_id: str | None = None, *, resolv
     for connection, name, cdn_name, tls_name in rendered:
         if name:
             lines.extend(redirect(connection, render_proxy(str(connection["component"]), connection.get("credential", {}), name)))
+            if connection.get('id'):
+                lines.append(f"    x-nodera-connection-id: {q(connection['id'])}")
         if cdn_name:
             credential = connection.get("credential", {})
             lines.extend(redirect(connection, render_vless_cdn({**credential, "cdn_ech": ech_enabled}, cdn_name)))
+            if connection.get('id'):
+                lines.append(f"    x-nodera-connection-id: {q(connection['id'])}")
         if tls_name:
             lines.extend(redirect(connection, render_vless_tls(connection.get("credential", {}), tls_name)))
+            if connection.get('id'):
+                lines.append(f"    x-nodera-connection-id: {q(connection['id'])}")
     group_type = str(routing.get("strategy", "fallback")) if rendered else "select"
     lines += [
         "proxy-groups:",
@@ -5488,7 +5502,8 @@ def render_profile(item: dict[str, Any], device_id: str | None = None, *, resolv
         text = relay_privacy.protect_subscription(relay_connection_control(), text, selections,
                                                 **({'unavailable':unavailable_relays} if unavailable_relays is not None else {}))
         import relay_ingress
-        text = relay_ingress.protect_subscription(relay_connection_control(), text, selections)
+        text = relay_ingress.protect_subscription(relay_connection_control(), text, selections,
+                                                **({'unavailable': unavailable_relays} if unavailable_relays is not None else {}))
     return text
 
 
@@ -5555,22 +5570,37 @@ def require_yaml_export(requested_format: str | None = None, metadata: dict[str,
                                  "Экспорт sing-box/Xray JSON и URI-подписок удалён. Используйте клиент с поддержкой Mihomo/Clash YAML и добавьте общую ссылку профиля заново.")
 
 
+def require_available_client_routes(config, unavailable):
+    if unavailable and not any(
+            not node['name'].startswith('__312_transport_')
+            and node.get('type') not in {'direct', 'reject', 'reject-drop'}
+            for node in yaml.safe_load(config).get('proxies', [])):
+        raise HTTPException(503, 'Маршруты Relay временно недоступны. Повторите обновление позже.',
+                            headers={'Retry-After': '60', 'Cache-Control': 'no-store'})
+
+
 def render_client_profile(item: dict[str, Any], device_id: str, requested_format: str | None = None, *, selected_channels=True, core_version=None, unavailable_relays=None) -> tuple[str, str]:
     require_yaml_export(requested_format)
+    # Every delivery surface uses the same partial export policy. Keep the
+    # low-level renderer strict for configuration validation and diagnostics.
+    if unavailable_relays is None:
+        unavailable_relays = set()
     profile = normalize_profile(item)
     profile["connections"] = subscription_limits.client_connections(profile, effective_client_connections(profile.get("connections", [])))
     if core_version is None:
         core_version = next((device.get('core_version', '') for device in profile['devices'] if device['id'] == device_id), '')
-    if not snell_v6_supported(core_version):
+    if any(entry['component'] == 'transport-snell' and not snell_supported(core_version, entry.get('credential', {}).get('version', 6))
+           for entry in profile['connections'] if entry.get('device_id') == device_id):
         selected_connections = [entry for entry in profile['connections'] if entry.get('device_id') == device_id]
-        profile['connections'] = [entry for entry in profile['connections'] if entry.get('device_id') != device_id or entry['component'] != 'transport-snell']
+        profile['connections'] = [entry for entry in profile['connections'] if entry.get('device_id') != device_id
+                                  or entry['component'] != 'transport-snell' or snell_supported(core_version, entry.get('credential', {}).get('version', 6))]
         if selected_connections and not any(entry.get('device_id') == device_id for entry in profile['connections']):
-            raise HTTPException(409, 'Для Snell v6 обновите Mihomo до 1.19.34 или новее либо добавьте совместимый канал')
+            raise HTTPException(409, 'Обновите Mihomo: Snell v4 требует 1.19.26+, v6 — 1.19.34+. Либо добавьте совместимый канал.')
     record = application_operation.read(client_channels.path(DATA_ROOT, str(profile['id']), device_id)) if selected_channels else {}
     selected = client_channels.active(record)
     if selected_channels and not selected:
         profile['connections'] = [entry for entry in profile['connections'] if not entry.get('selection_candidate')]
-    options={'unavailable_relays':unavailable_relays} if unavailable_relays is not None else {}
+    options={'unavailable_relays':unavailable_relays}
     config = render_profile(profile, device_id, **options)
     if selected_channels:
         import yaml
@@ -5580,6 +5610,7 @@ def render_client_profile(item: dict[str, Any], device_id: str, requested_format
             profile['connections'] = [entry for entry in profile['connections'] if not entry.get('selection_candidate')]
             if unavailable_relays is not None:unavailable_relays.clear()
             config = render_profile(profile, device_id, **options)
+    require_available_client_routes(config, unavailable_relays)
     validate_rendered_profile(config)
     return config, "yaml"
 
@@ -5612,9 +5643,11 @@ def profile_config(profile_id: str, device_id: str | None = None, format: str | 
     selected_device = device_id or str(normalized["common_device_id"])
     if selected_device not in {str(device.get("id")) for device in normalized.get("devices", [])}:
         raise HTTPException(status_code=404, detail="Profile device not found")
-    config, extension = render_client_profile(normalized, selected_device, format)
+    unavailable = set()
+    config, extension = render_client_profile(normalized, selected_device, format, unavailable_relays=unavailable)
     return PlainTextResponse(config, headers={
         "Cache-Control": "no-store",
+        **({'X-Subscription-Warning': 'relay_not_verified', 'X-Subscription-Omitted-Nodes': str(len(unavailable))} if unavailable else {}),
         "Content-Disposition": f'attachment; filename="{Path(profile_export_filename(item)).stem}.{extension}"',
     })
 
@@ -5993,17 +6026,11 @@ def public_profile_subscription(token: str, request: Request, allow_changes: boo
             if latest is None or not hmac.compare_digest(str(latest.get("subscription_token", "")), token):
                 raise HTTPException(404, "Subscription not found")
             selected_profile = record_common_subscription_access(latest, subscription_device_metadata(request), read_only=allow_changes is False)
-    unavailable_relays=set()
+    unavailable_relays = set()
     try:
-        try:
-            config, extension = render_client_profile(selected_profile, selected_device, core_version=metadata.get('core_version', ''))
-        except RelayNotVerified:
-            # Public refreshes retain independently usable channels. Administrative
-            # exports stay strict; no failed protected socket is exported raw.
-            config, extension = render_client_profile(selected_profile, selected_device,
-                core_version=metadata.get('core_version', ''),unavailable_relays=unavailable_relays)
-            if not any(not node['name'].startswith(relay_privacy.PREFIX) for node in yaml.safe_load(config).get('proxies', [])):
-                raise HTTPException(503,'Защищённые маршруты временно недоступны. Повторите обновление позже.',headers={'Retry-After':'60','Cache-Control':'no-store'})
+        config, extension = render_client_profile(selected_profile, selected_device,
+            core_version=metadata.get('core_version', ''), unavailable_relays=unavailable_relays)
+        require_available_client_routes(config, unavailable_relays)
     except Exception:
         request.state.evidence_reason = 'subscription_render_failed'
         raise
@@ -6063,9 +6090,11 @@ def client_route_definitions(profile, device_id, core_version=None):
     for component in sorted(TRANSPORTS):
         if not module_is_installed(component) or not module_is_ready(component):
             continue
-        if component == 'transport-snell' and not snell_v6_supported(core_version):
-            continue
         variants = [{}]
+        if component == 'transport-snell':
+            variants = [{'version': str(version)} for version in (6, 4) if snell_supported(core_version, version)]
+            if not variants:
+                continue
         if component == 'transport-reality':
             variants = [{'route_mode': 'direct', 'transport': transport} for transport in ('xhttp', 'raw', 'grpc')]
         for binding in bindings:
@@ -6079,7 +6108,7 @@ def client_route_definitions(profile, device_id, core_version=None):
             elif kind == 'udp_relay' and component in relay_connections.UDP_COMPONENTS | {'transport-shadowsocks'}:
                 variants.append({'udp_domain': address})
         # Direct Relay forwarding does not change CDN DNS or shared delivery policy.
-        direct = list(variants[:3] if component == 'transport-reality' else variants[:1])
+        direct = list(variants if component == 'transport-snell' else variants[:3] if component == 'transport-reality' else variants[:1])
         variants.extend({**values, 'relay_host_id': host['id']} for host in hosts for values in direct)
         for values in variants:
             if len(existing) + len(definitions) >= 64:

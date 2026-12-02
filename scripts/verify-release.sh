@@ -7,6 +7,7 @@ trap 'rm -rf -- "${work}"' EXIT
 tar -xzf "${archive}" -C "${work}"
 cd "${work}/vps-control-release"
 sha256sum -c release.sha256 >"${work}/checksums.log" || { cat "${work}/checksums.log"; exit 1; }
+python3 api/release_metadata.py . --commit "${BUILD_COMMIT:?Expected BUILD_COMMIT is required}"
 python3 - "${BUILD_COMMIT:?Expected BUILD_COMMIT is required}" <<'PY'
 from pathlib import Path
 import platform
