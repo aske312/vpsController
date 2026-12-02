@@ -77,6 +77,7 @@ import relay_device_test
 import relay_test_peer
 import relay_measurement
 import relay_update
+import relay_release_delivery
 import relay_test_runner
 import relay_connections
 import relay_client_creation
@@ -141,6 +142,7 @@ async def lifespan(_: FastAPI):
     global metrics_monitor
     migration_task = None
     relay_recovery_task = None
+    relay_delivery_task = None
     component_health_task = None
     owner_alert_task = None
     access_notice_task = None
@@ -152,6 +154,7 @@ async def lifespan(_: FastAPI):
         await asyncio.to_thread(assistant_privacy.migrate, DATA_DIR)
         migration_task = asyncio.create_task(migrate_legacy_components())
         relay_recovery_task = asyncio.create_task(recover_relay_tests())
+        relay_delivery_task = asyncio.create_task(relay_release_delivery.monitor(sys.modules[__name__]))
         metrics_monitor = MetricsMonitor(metrics_history_store, collect_system_resources)
         metrics_monitor.start()
         component_health_task = asyncio.create_task(component_checks.monitor(sys.modules[__name__]))
@@ -163,6 +166,10 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        if relay_delivery_task is not None:
+            relay_delivery_task.cancel()
+            try: await relay_delivery_task
+            except asyncio.CancelledError: pass
         if support_task is not None:
             support_task.cancel()
             try: await support_task
@@ -3148,6 +3155,30 @@ def start_network_mutation(name: str, payload: dict, identity: str | None) -> di
 
 def relay_control():
     return relay_manager.RelayManager(DATA_DIR, PUBLIC_IPV4)
+
+
+@app.get('/relay-agent/releases/{channel}/{filename}')
+def relay_release_package(channel: str, filename: str, request: Request):
+    api = sys.modules[__name__]
+    # Authenticate before package lookup. No cookies, panel sessions or query tokens.
+    if not relay_release_delivery.authenticate(api, request.headers.get('x-relay-id'), request.headers.get('authorization')):
+        raise HTTPException(status_code=401, detail='Unauthorized')
+    if channel not in ('stable', 'test'):
+        raise HTTPException(status_code=404, detail='Not found')
+    value = relay_release_delivery.cached(api, channel)
+    if not value:
+        raise HTTPException(status_code=503, detail='Verified Agent package unavailable')
+    directory = relay_release_delivery.location(api, channel)
+    headers = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}
+    if filename == 'metadata':
+        from fastapi.responses import Response
+        raw = (directory/'metadata.json').read_bytes()
+        relay_release_delivery.signed_metadata(json.loads(raw), channel)
+        return Response(raw, media_type='application/json', headers=headers)
+    if not re.fullmatch(r'[0-9a-f]{64}\.tar\.gz', filename) or not (directory/filename).is_file():
+        raise HTTPException(status_code=404, detail='Not found')
+    from fastapi.responses import FileResponse
+    return FileResponse(directory/filename, media_type='application/gzip', headers=headers)
 
 
 def relay_origin_hosts():

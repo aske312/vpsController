@@ -845,7 +845,10 @@ PY
 # administrative API is exposed on this host while VPN-only mode is active.
 ${domain} {
     route {
-    @outsideProtectedConnection not remote_ip 127.0.0.0/8 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 $(python3 "${cdn_policy}" networks)
+    @outsideProtectedConnection {
+        not path /relay-agent/releases/*
+        not remote_ip 127.0.0.0/8 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 $(python3 "${cdn_policy}" networks)
+    }
     respond @outsideProtectedConnection 403
     header {
         -Server
@@ -853,6 +856,9 @@ ${domain} {
     }
     handle /s/* {
         reverse_proxy 127.0.0.1:8791
+    }
+    handle /relay-agent/releases/* {
+        reverse_proxy 127.0.0.1:8000
     }
     handle /api/mihomo/subscriptions/* {
         reverse_proxy 127.0.0.1:8791
